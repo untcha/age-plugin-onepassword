@@ -219,6 +219,7 @@ func TestOpResolveItemWrongCategory(t *testing.T) {
 		`[{"id":"i1","title":"login","category":"PASSWORD","vault":{"id":"v1","name":"V"}}]`,
 		`[{"id":"i1","title":"login","category":"PASSWORD","tags":["age"],"vault":{"id":"v1","name":"V"}}]`,
 		`[{"id":"i1","title":"login","category":"LOGIN","tags":["age/pq"],"vault":{"id":"v1","name":"V"}}]`,
+		`[{"id":"i1","title":"login","category":"PASSWORD","tags":["age/pq/old"],"vault":{"id":"v1","name":"V"}}]`,
 	} {
 		resolveWrongCategory(t, items)
 	}
@@ -364,6 +365,15 @@ func ageVault(t *testing.T) (dir string, id *age.HybridIdentity) {
 			Title:     "old",
 			Tag:       "age/pq/old",
 		},
+		// 1Password stores tags as typed and matches them ignoring case.
+		testutil.OpItem{
+			Age:       testutil.AgePQ(t),
+			VaultID:   "v1",
+			VaultName: "Private",
+			ItemID:    "up",
+			Title:     "up",
+			Tag:       "AGE/PQ",
+		},
 	)
 	return dir, id
 }
@@ -380,6 +390,7 @@ func TestOpListAgeKeys(t *testing.T) {
 		{"all vaults", onepassword.OpOptions{}, []onepassword.Item{
 			{Kind: onepassword.KindAgePQ, ID: "pq", Title: "pq", VaultID: "v1", VaultName: "Private"},
 			{Kind: onepassword.KindAgePQ, ID: "pq2", Title: "pq2", VaultID: "v2", VaultName: "Work"},
+			{Kind: onepassword.KindAgePQ, ID: "up", Title: "up", VaultID: "v1", VaultName: "Private"},
 		}, base},
 		{"vault scope", onepassword.OpOptions{Vault: "Work"}, []onepassword.Item{
 			{Kind: onepassword.KindAgePQ, ID: "pq2", Title: "pq2", VaultID: "v2", VaultName: "Work"},
@@ -405,13 +416,15 @@ func TestOpListAgeKeys(t *testing.T) {
 func TestOpResolveAgeItem(t *testing.T) {
 	dir, _ := ageVault(t)
 	setup(t, dir)
-	it, err := newClient(onepassword.OpOptions{}).ResolveItem(t.Context(), "Private", "pq")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := onepassword.Item{Kind: onepassword.KindAgePQ, ID: "pq", Title: "pq", VaultID: "v1", VaultName: "Private"}
-	if it != want {
-		t.Fatalf("resolve = %+v, want %+v", it, want)
+	for _, id := range []string{"pq", "up"} { // "up" is tagged AGE/PQ
+		it, err := newClient(onepassword.OpOptions{}).ResolveItem(t.Context(), "Private", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := onepassword.Item{Kind: onepassword.KindAgePQ, ID: id, Title: id, VaultID: "v1", VaultName: "Private"}
+		if it != want {
+			t.Fatalf("resolve = %+v, want %+v", it, want)
+		}
 	}
 }
 

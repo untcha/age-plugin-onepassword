@@ -13,7 +13,8 @@ snippet, no `ps` check); all passed after the nested-tag fix:
 | Decrypt a PQ file with a pinned age identity | plaintext matches; one `read`, no `item list`; no PQ warning |
 | SSH-only file with the same identity file | "no identity matched", no 1Password call |
 | `op item get` on the PQ item | `"category": "PASSWORD"`, `"tags": ["age/pq"]` |
-| `op item list --tags age/pq` | **also returns items tagged `age/pq/old`**; `ListAgeKeys` now keeps only the exact tag |
+| `op item list --tags age/pq` | **also returns items tagged `age/pq/old`**; `ListAgeKeys` now keeps only `age/pq` itself |
+| Item tagged `AGE/PQ` | stored as typed; `--tags age/pq` returns it, so the plugin now ignores tag case too |
 
 ## Earlier run, 2026-11-25
 

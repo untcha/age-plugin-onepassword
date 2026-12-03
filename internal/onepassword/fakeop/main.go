@@ -143,8 +143,9 @@ func itemList(dir string, flags map[string]string, stdout, stderr io.Writer) int
 	}
 	vault := flags["--vault"]
 	for _, it := range items {
-		// Real op also returns nested tags such as age/pq/old (verified against op 2.43.0).
+		// Real op ignores case and also returns nested tags such as age/pq/old (verified against op 2.43.0).
 		if it.Category != category || (category == "PASSWORD" && !slices.ContainsFunc(it.Tags, func(t string) bool {
+			t = strings.ToLower(t)
 			return t == "age/pq" || strings.HasPrefix(t, "age/pq/")
 		})) {
 			continue

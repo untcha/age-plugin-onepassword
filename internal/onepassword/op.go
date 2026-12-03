@@ -61,8 +61,8 @@ func (c *OpClient) ListAgeKeys(ctx context.Context) ([]Item, error) {
 	}
 	items := make([]Item, 0, len(raw))
 	for _, r := range raw {
-		// op --tags also matches nested tags (age/pq/old); keep the exact tag, as ResolveItem does.
-		if !slices.Contains(r.Tags, AgeKeyTag) {
+		// op --tags also matches nested tags (age/pq/old); keep age/pq itself, as ResolveItem does.
+		if !hasAgeTag(r.Tags) {
 			continue
 		}
 		items = append(items, r.item(KindAgePQ))
@@ -84,7 +84,7 @@ func (c *OpClient) ResolveItem(ctx context.Context, vault, item string) (Item, e
 	switch {
 	case r.Category == "SSH_KEY":
 		kind = KindSSHKey
-	case r.Category == "PASSWORD" && slices.Contains(r.Tags, AgeKeyTag):
+	case r.Category == "PASSWORD" && hasAgeTag(r.Tags):
 		kind = KindAgePQ
 	default:
 		return Item{}, fmt.Errorf("1Password item %q (%s) is not an SSH Key or %s Password item",
@@ -114,6 +114,11 @@ func (c *OpClient) AgeRecipient(ctx context.Context, vaultID, itemID string) ([]
 
 func (c *OpClient) AgeSecretKey(ctx context.Context, vaultID, itemID string) ([]byte, error) {
 	return c.readField(ctx, vaultID, itemID, "password")
+}
+
+// hasAgeTag reports whether tags hold AgeKeyTag. Case is ignored like op does (verified against op 2.43.0).
+func hasAgeTag(tags []string) bool {
+	return slices.ContainsFunc(tags, func(t string) bool { return strings.EqualFold(t, AgeKeyTag) })
 }
 
 // list runs "op item list" with filter args and drops items with invalid IDs.
