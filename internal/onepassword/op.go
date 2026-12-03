@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,7 +43,83 @@ func NewOpClient(opts OpOptions) *OpClient {
 }
 
 func (c *OpClient) ListSSHKeys(ctx context.Context) ([]SSHKeyItem, error) {
-	args := []string{"item", "list", "--categories", "SSH Key", "--format", "json"}
+	raw, err := c.list(ctx, "--categories", "SSH Key")
+	if err != nil {
+		return nil, err
+	}
+	items := make([]SSHKeyItem, 0, len(raw))
+	for _, r := range raw {
+		items = append(items, r.sshKeyItem())
+	}
+	return items, nil
+}
+
+func (c *OpClient) ListAgeKeys(ctx context.Context) ([]Item, error) {
+	raw, err := c.list(ctx, "--categories", "Password", "--tags", AgeKeyTag)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]Item, 0, len(raw))
+	for _, r := range raw {
+		// op --tags also matches nested tags (age/pq/old); keep the exact tag, as ResolveItem does.
+		if !slices.Contains(r.Tags, AgeKeyTag) {
+			continue
+		}
+		items = append(items, r.item(KindAgePQ))
+	}
+	return items, nil
+}
+
+func (c *OpClient) ResolveItem(ctx context.Context, vault, item string) (Item, error) {
+	// "--" keeps titles like "-backup" from being parsed as flags (verified against op 2.42.0).
+	out, err := c.run(ctx, "item get", "item", "get", "--vault", vault, "--format", "json", "--", item)
+	if err != nil {
+		return Item{}, err
+	}
+	var r opItem
+	if err := json.Unmarshal(out, &r); err != nil {
+		return Item{}, fmt.Errorf("decode op item get: %w", err)
+	}
+	var kind ItemKind
+	switch {
+	case r.Category == "SSH_KEY":
+		kind = KindSSHKey
+	case r.Category == "PASSWORD" && slices.Contains(r.Tags, AgeKeyTag):
+		kind = KindAgePQ
+	default:
+		return Item{}, fmt.Errorf("1Password item %q (%s) is not an SSH Key or %s Password item",
+			r.Title, r.Category, AgeKeyTag)
+	}
+	if !ValidID(r.ID) || !ValidID(r.Vault.ID) {
+		return Item{}, fmt.Errorf("1Password item %q: invalid ID", r.Title)
+	}
+	return r.item(kind), nil
+}
+
+func (c *OpClient) PublicKey(ctx context.Context, vaultID, itemID string) ([]byte, error) {
+	return c.readField(ctx, vaultID, itemID, "public key")
+}
+
+func (c *OpClient) PrivateKey(ctx context.Context, vaultID, itemID string) ([]byte, error) {
+	ref, err := secretRef(vaultID, itemID, "private key?ssh-format=openssh")
+	if err != nil {
+		return nil, err
+	}
+	return c.run(ctx, "read", "read", ref)
+}
+
+func (c *OpClient) AgeRecipient(ctx context.Context, vaultID, itemID string) ([]byte, error) {
+	return c.readField(ctx, vaultID, itemID, "recipient")
+}
+
+func (c *OpClient) AgeSecretKey(ctx context.Context, vaultID, itemID string) ([]byte, error) {
+	return c.readField(ctx, vaultID, itemID, "password")
+}
+
+// list runs "op item list" with filter args and drops items with invalid IDs.
+func (c *OpClient) list(ctx context.Context, filter ...string) ([]opItem, error) {
+	args := append([]string{"item", "list"}, filter...)
+	args = append(args, "--format", "json")
 	if c.opts.Vault != "" {
 		args = append(args, "--vault", c.opts.Vault)
 	}
@@ -54,38 +131,20 @@ func (c *OpClient) ListSSHKeys(ctx context.Context) ([]SSHKeyItem, error) {
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return nil, fmt.Errorf("decode op item list: %w", err)
 	}
-	items := make([]SSHKeyItem, 0, len(raw))
+	valid := raw[:0]
 	for _, r := range raw {
 		if !ValidID(r.ID) || !ValidID(r.Vault.ID) {
 			c.opts.Logger.Warn("skipping 1Password item with invalid ID", "item", r.Title)
 			continue
 		}
-		items = append(items, r.sshKeyItem())
+		valid = append(valid, r)
 	}
-	return items, nil
+	return valid, nil
 }
 
-func (c *OpClient) ResolveSSHKey(ctx context.Context, vault, item string) (SSHKeyItem, error) {
-	// "--" keeps titles like "-backup" from being parsed as flags (verified against op 2.42.0).
-	out, err := c.run(ctx, "item get", "item", "get", "--vault", vault, "--format", "json", "--", item)
-	if err != nil {
-		return SSHKeyItem{}, err
-	}
-	var r opItem
-	if err := json.Unmarshal(out, &r); err != nil {
-		return SSHKeyItem{}, fmt.Errorf("decode op item get: %w", err)
-	}
-	if r.Category != "SSH_KEY" {
-		return SSHKeyItem{}, fmt.Errorf("1Password item %q is a %s item, not an SSH key", r.Title, r.Category)
-	}
-	if !ValidID(r.ID) || !ValidID(r.Vault.ID) {
-		return SSHKeyItem{}, fmt.Errorf("1Password item %q: invalid ID", r.Title)
-	}
-	return r.sshKeyItem(), nil
-}
-
-func (c *OpClient) PublicKey(ctx context.Context, vaultID, itemID string) ([]byte, error) {
-	ref, err := secretRef(vaultID, itemID, "public key")
+// readField reads one field of an item, trimmed. Output is never logged.
+func (c *OpClient) readField(ctx context.Context, vaultID, itemID, field string) ([]byte, error) {
+	ref, err := secretRef(vaultID, itemID, field)
 	if err != nil {
 		return nil, err
 	}
@@ -94,14 +153,6 @@ func (c *OpClient) PublicKey(ctx context.Context, vaultID, itemID string) ([]byt
 		return nil, err
 	}
 	return bytes.TrimSpace(out), nil
-}
-
-func (c *OpClient) PrivateKey(ctx context.Context, vaultID, itemID string) ([]byte, error) {
-	ref, err := secretRef(vaultID, itemID, "private key?ssh-format=openssh")
-	if err != nil {
-		return nil, err
-	}
-	return c.run(ctx, "read", "read", ref)
 }
 
 // run executes op and returns stdout. stdin and stderr are never inherited:
@@ -164,7 +215,12 @@ type opItem struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"vault"`
-	AdditionalInformation string `json:"additional_information"`
+	AdditionalInformation string   `json:"additional_information"`
+	Tags                  []string `json:"tags"`
+}
+
+func (r opItem) item(kind ItemKind) Item {
+	return Item{Kind: kind, ID: r.ID, Title: r.Title, VaultID: r.Vault.ID, VaultName: r.Vault.Name}
 }
 
 func (r opItem) sshKeyItem() SSHKeyItem {

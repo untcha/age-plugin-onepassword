@@ -18,11 +18,19 @@ type Key struct {
 	PrivateKey []byte
 }
 
-// Client serves Keys and records every call. Not safe for concurrent use.
+// AgeKey is one age/pq Password item with its field values.
+type AgeKey struct {
+	Item      onepassword.Item // Kind is set by the fake
+	Recipient []byte
+	Secret    []byte
+}
+
+// Client serves Keys and AgeKeys and records every call. Not safe for concurrent use.
 type Client struct {
-	Keys  []Key
-	Err   error // when set, every call fails with it
-	calls []string
+	Keys    []Key
+	AgeKeys []AgeKey
+	Err     error // when set, every call fails with it
+	calls   []string
 }
 
 func (c *Client) ListSSHKeys(_ context.Context) ([]onepassword.SSHKeyItem, error) {
@@ -37,18 +45,46 @@ func (c *Client) ListSSHKeys(_ context.Context) ([]onepassword.SSHKeyItem, error
 	return items, nil
 }
 
-func (c *Client) ResolveSSHKey(_ context.Context, vault, item string) (onepassword.SSHKeyItem, error) {
+func (c *Client) ListAgeKeys(_ context.Context) ([]onepassword.Item, error) {
+	c.calls = append(c.calls, "list-age")
+	if c.Err != nil {
+		return nil, c.Err
+	}
+	items := make([]onepassword.Item, 0, len(c.AgeKeys))
+	for _, k := range c.AgeKeys {
+		it := k.Item
+		it.Kind = onepassword.KindAgePQ
+		items = append(items, it)
+	}
+	return items, nil
+}
+
+func (c *Client) ResolveItem(_ context.Context, vault, item string) (onepassword.Item, error) {
 	c.calls = append(c.calls, "resolve "+vault+"/"+item)
 	if c.Err != nil {
-		return onepassword.SSHKeyItem{}, c.Err
+		return onepassword.Item{}, c.Err
 	}
+	items := make([]onepassword.Item, 0, len(c.Keys)+len(c.AgeKeys))
 	for _, k := range c.Keys {
+		items = append(items, onepassword.Item{
+			Kind:      onepassword.KindSSHKey,
+			ID:        k.Item.ID,
+			Title:     k.Item.Title,
+			VaultID:   k.Item.VaultID,
+			VaultName: k.Item.VaultName,
+		})
+	}
+	for _, k := range c.AgeKeys {
 		it := k.Item
+		it.Kind = onepassword.KindAgePQ
+		items = append(items, it)
+	}
+	for _, it := range items {
 		if (it.VaultID == vault || it.VaultName == vault) && (it.ID == item || it.Title == item) {
 			return it, nil
 		}
 	}
-	return onepassword.SSHKeyItem{}, fmt.Errorf("resolve %s/%s: %w", vault, item, onepassword.ErrNotFound)
+	return onepassword.Item{}, fmt.Errorf("resolve %s/%s: %w", vault, item, onepassword.ErrNotFound)
 }
 
 func (c *Client) PublicKey(_ context.Context, vaultID, itemID string) ([]byte, error) {
@@ -67,6 +103,24 @@ func (c *Client) PrivateKey(_ context.Context, vaultID, itemID string) ([]byte, 
 		return nil, err
 	}
 	return k.PrivateKey, nil
+}
+
+func (c *Client) AgeRecipient(_ context.Context, vaultID, itemID string) ([]byte, error) {
+	c.calls = append(c.calls, "recipient "+vaultID+"/"+itemID)
+	k, err := c.findAge(vaultID, itemID)
+	if err != nil {
+		return nil, err
+	}
+	return k.Recipient, nil
+}
+
+func (c *Client) AgeSecretKey(_ context.Context, vaultID, itemID string) ([]byte, error) {
+	c.calls = append(c.calls, "secret "+vaultID+"/"+itemID)
+	k, err := c.findAge(vaultID, itemID)
+	if err != nil {
+		return nil, err
+	}
+	return k.Secret, nil
 }
 
 // Calls returns the recorded calls in order.
@@ -95,4 +149,16 @@ func (c *Client) find(vaultID, itemID string) (Key, error) {
 		}
 	}
 	return Key{}, fmt.Errorf("%s/%s: %w", vaultID, itemID, onepassword.ErrNotFound)
+}
+
+func (c *Client) findAge(vaultID, itemID string) (AgeKey, error) {
+	if c.Err != nil {
+		return AgeKey{}, c.Err
+	}
+	for _, k := range c.AgeKeys {
+		if k.Item.VaultID == vaultID && k.Item.ID == itemID {
+			return k, nil
+		}
+	}
+	return AgeKey{}, fmt.Errorf("%s/%s: %w", vaultID, itemID, onepassword.ErrNotFound)
 }

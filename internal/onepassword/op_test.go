@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
+
 	"github.com/untcha/age-plugin-onepassword/internal/onepassword"
 	"github.com/untcha/age-plugin-onepassword/internal/testutil"
 )
@@ -135,8 +137,9 @@ func TestOpListSSHKeysBadJSON(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:    "invalid items dropped",
-			json:    `[{"id":"","title":"broken","vault":{"id":"v"}},{"id":"ok1","title":"ok","vault":{"id":"v1","name":"V"}}]`,
+			name: "invalid items dropped",
+			json: `[{"id":"","title":"broken","category":"SSH_KEY","vault":{"id":"v"}},` +
+				`{"id":"ok1","title":"ok","category":"SSH_KEY","vault":{"id":"v1","name":"V"}}]`,
 			wantIDs: []string{"ok1"},
 		},
 		{name: "malformed", json: "not json", wantErr: "decode op item list"},
@@ -165,27 +168,27 @@ func TestOpListSSHKeysBadJSON(t *testing.T) {
 	}
 }
 
-func TestOpResolveSSHKey(t *testing.T) {
+func TestOpResolveItem(t *testing.T) {
 	dir, _, _ := twoVaults(t)
 	setup(t, dir)
 	c := newClient(onepassword.OpOptions{})
 	for _, ref := range [][2]string{{"Work", "work-key"}, {"vwork", "iwork"}} {
-		it, err := c.ResolveSSHKey(t.Context(), ref[0], ref[1])
+		it, err := c.ResolveItem(t.Context(), ref[0], ref[1])
 		if err != nil {
 			t.Fatal(err)
 		}
-		if it.ID != "iwork" || it.VaultID != "vwork" || it.VaultName != "Work" {
+		if it.ID != "iwork" || it.VaultID != "vwork" || it.VaultName != "Work" || it.Kind != onepassword.KindSSHKey {
 			t.Fatalf("resolve %v = %+v", ref, it)
 		}
 	}
-	if _, err := c.ResolveSSHKey(t.Context(), "Work", "nope"); !errors.Is(err, onepassword.ErrNotFound) {
+	if _, err := c.ResolveItem(t.Context(), "Work", "nope"); !errors.Is(err, onepassword.ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 }
 
-// TestOpResolveSSHKeyDashTitle covers #9: a title starting with "-" must not
+// TestOpResolveItemDashTitle covers #9: a title starting with "-" must not
 // be parsed as a flag by op, also with --account set.
-func TestOpResolveSSHKeyDashTitle(t *testing.T) {
+func TestOpResolveItemDashTitle(t *testing.T) {
 	dir := testutil.WriteFakeOpDir(
 		t,
 		testutil.OpItem{
@@ -197,7 +200,7 @@ func TestOpResolveSSHKeyDashTitle(t *testing.T) {
 		},
 	)
 	logPath := setup(t, dir)
-	it, err := newClient(onepassword.OpOptions{Account: "acme"}).ResolveSSHKey(t.Context(), "TEMP", "-backup")
+	it, err := newClient(onepassword.OpOptions{Account: "acme"}).ResolveItem(t.Context(), "TEMP", "-backup")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,16 +213,27 @@ func TestOpResolveSSHKeyDashTitle(t *testing.T) {
 	}
 }
 
-func TestOpResolveSSHKeyWrongCategory(t *testing.T) {
+func TestOpResolveItemWrongCategory(t *testing.T) {
+	for _, items := range []string{
+		`[{"id":"i1","title":"login","category":"LOGIN","vault":{"id":"v1","name":"V"}}]`,
+		`[{"id":"i1","title":"login","category":"PASSWORD","vault":{"id":"v1","name":"V"}}]`,
+		`[{"id":"i1","title":"login","category":"PASSWORD","tags":["age"],"vault":{"id":"v1","name":"V"}}]`,
+		`[{"id":"i1","title":"login","category":"LOGIN","tags":["age/pq"],"vault":{"id":"v1","name":"V"}}]`,
+	} {
+		resolveWrongCategory(t, items)
+	}
+}
+
+func resolveWrongCategory(t *testing.T, login string) {
+	t.Helper()
 	dir := t.TempDir()
-	login := `[{"id":"i1","title":"login","category":"LOGIN","vault":{"id":"v1","name":"V"}}]`
 	if err := os.WriteFile(filepath.Join(dir, "items.json"), []byte(login), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	setup(t, dir)
-	_, err := newClient(onepassword.OpOptions{}).ResolveSSHKey(t.Context(), "V", "login")
-	if err == nil || !strings.Contains(err.Error(), "not an SSH key") {
-		t.Fatalf("err = %v, want 'not an SSH key'", err)
+	_, err := newClient(onepassword.OpOptions{}).ResolveItem(t.Context(), "V", "login")
+	if err == nil || !strings.Contains(err.Error(), "is not an SSH Key or age/pq Password item") {
+		t.Fatalf("err = %v, want 'is not an SSH Key or age/pq Password item'", err)
 	}
 }
 
@@ -330,5 +344,108 @@ func TestOpErrorHints(t *testing.T) {
 				t.Fatalf("err = %q, want hint containing %q", err, tt.wantHint)
 			}
 		})
+	}
+}
+
+func ageVault(t *testing.T) (dir string, id *age.HybridIdentity) {
+	t.Helper()
+	id = testutil.AgePQ(t)
+	dir = testutil.WriteFakeOpDir(
+		t,
+		testutil.OpItem{Key: testutil.Ed25519(t), VaultID: "v1", VaultName: "Private", ItemID: "ssh", Title: "ssh"},
+		testutil.OpItem{Age: id, VaultID: "v1", VaultName: "Private", ItemID: "pq", Title: "pq"},
+		testutil.OpItem{Age: testutil.AgePQ(t), VaultID: "v2", VaultName: "Work", ItemID: "pq2", Title: "pq2"},
+		// op --tags age/pq also returns nested tags; ListAgeKeys must drop this one.
+		testutil.OpItem{
+			Age:       testutil.AgePQ(t),
+			VaultID:   "v1",
+			VaultName: "Private",
+			ItemID:    "old",
+			Title:     "old",
+			Tag:       "age/pq/old",
+		},
+	)
+	return dir, id
+}
+
+func TestOpListAgeKeys(t *testing.T) {
+	dir, _ := ageVault(t)
+	const base = "item list --categories Password --tags age/pq --format json"
+	tests := []struct {
+		name     string
+		opts     onepassword.OpOptions
+		want     []onepassword.Item
+		wantCall string
+	}{
+		{"all vaults", onepassword.OpOptions{}, []onepassword.Item{
+			{Kind: onepassword.KindAgePQ, ID: "pq", Title: "pq", VaultID: "v1", VaultName: "Private"},
+			{Kind: onepassword.KindAgePQ, ID: "pq2", Title: "pq2", VaultID: "v2", VaultName: "Work"},
+		}, base},
+		{"vault scope", onepassword.OpOptions{Vault: "Work"}, []onepassword.Item{
+			{Kind: onepassword.KindAgePQ, ID: "pq2", Title: "pq2", VaultID: "v2", VaultName: "Work"},
+		}, base + " --vault Work"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logPath := setup(t, dir)
+			items, err := newClient(tt.opts).ListAgeKeys(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(items, tt.want) {
+				t.Fatalf("items = %+v, want %+v", items, tt.want)
+			}
+			if got := calls(t, logPath); !slices.Equal(got, []string{tt.wantCall}) {
+				t.Fatalf("calls = %q, want %q", got, tt.wantCall)
+			}
+		})
+	}
+}
+
+func TestOpResolveAgeItem(t *testing.T) {
+	dir, _ := ageVault(t)
+	setup(t, dir)
+	it, err := newClient(onepassword.OpOptions{}).ResolveItem(t.Context(), "Private", "pq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := onepassword.Item{Kind: onepassword.KindAgePQ, ID: "pq", Title: "pq", VaultID: "v1", VaultName: "Private"}
+	if it != want {
+		t.Fatalf("resolve = %+v, want %+v", it, want)
+	}
+}
+
+func TestOpAgeFields(t *testing.T) {
+	dir, id := ageVault(t)
+	logPath := setup(t, dir)
+	c := newClient(onepassword.OpOptions{})
+	rec, err := c.AgeRecipient(t.Context(), "v1", "pq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(rec) != id.Recipient().String() {
+		t.Fatalf("recipient = %q, want %q", rec, id.Recipient())
+	}
+	secret, err := c.AgeSecretKey(t.Context(), "v1", "pq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(secret) != id.String() {
+		t.Fatal("secret differs from fixture (or is not trimmed)")
+	}
+	want := []string{"read op://v1/pq/recipient", "read op://v1/pq/password"}
+	if got := calls(t, logPath); !slices.Equal(got, want) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+	if _, err := c.AgeSecretKey(t.Context(), "v1", "missing"); !errors.Is(err, onepassword.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	for _, f := range []func(context.Context, string, string) ([]byte, error){c.AgeRecipient, c.AgeSecretKey} {
+		if _, err := f(t.Context(), "../x", "y"); err == nil {
+			t.Fatal("invalid ID accepted")
+		}
+	}
+	if got := calls(t, logPath); len(got) != 3 {
+		t.Fatalf("calls = %q, want no op call for invalid IDs", got)
 	}
 }

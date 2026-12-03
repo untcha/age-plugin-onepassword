@@ -3,7 +3,8 @@
 //
 // Environment:
 //
-//	FAKEOP_DIR    fixtures: items.json and keys/<vaultID>/<itemID>/{private,public}
+//	FAKEOP_DIR    fixtures: items.json and keys/<vaultID>/<itemID>/<file>, where
+//	              <file> is private/public (SSH Key) or password/recipient (age/pq)
 //	FAKEOP_LOG    append each invocation's arguments (space-joined) to this file
 //	FAKEOP_FAIL   print this to stderr and exit 1
 //	FAKEOP_SLEEP  sleep this duration before responding
@@ -17,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -29,7 +31,8 @@ type item struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"vault"`
-	AdditionalInformation string `json:"additional_information,omitempty"`
+	AdditionalInformation string   `json:"additional_information,omitempty"`
+	Tags                  []string `json:"tags,omitempty"`
 }
 
 func main() {
@@ -110,8 +113,18 @@ func parseArgs(args []string) (pos []string, flags map[string]string, err error)
 }
 
 func itemList(dir string, flags map[string]string, stdout, stderr io.Writer) int {
-	if flags["--categories"] != "SSH Key" || flags["--format"] != "json" {
-		fmt.Fprintln(stderr, `fakeop: item list needs --categories "SSH Key" --format json`)
+	var category string
+	switch {
+	case flags["--format"] != "json":
+		category = ""
+	case flags["--categories"] == "SSH Key" && flags["--tags"] == "":
+		category = "SSH_KEY"
+	case flags["--categories"] == "Password" && flags["--tags"] == "age/pq":
+		category = "PASSWORD"
+	}
+	if category == "" {
+		fmt.Fprintln(stderr, `fakeop: item list needs --categories "SSH Key" or --categories Password --tags age/pq, `+
+			`and --format json`)
 		return 2
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "items.json")) //nolint:gosec // G304: test fixture path.
@@ -119,18 +132,24 @@ func itemList(dir string, flags map[string]string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "fakeop:", err)
 		return 2
 	}
-	vault := flags["--vault"]
-	if vault == "" {
-		_, _ = stdout.Write(raw) // raw, so tests can serve malformed JSON
-		return 0
-	}
 	var items, out []item
 	if err := json.Unmarshal(raw, &items); err != nil {
+		if category == "SSH_KEY" {
+			_, _ = stdout.Write(raw) // raw, so tests can serve malformed JSON
+			return 0
+		}
 		fmt.Fprintln(stderr, "fakeop:", err)
 		return 2
 	}
+	vault := flags["--vault"]
 	for _, it := range items {
-		if it.Vault.ID == vault || it.Vault.Name == vault {
+		// Real op also returns nested tags such as age/pq/old (verified against op 2.43.0).
+		if it.Category != category || (category == "PASSWORD" && !slices.ContainsFunc(it.Tags, func(t string) bool {
+			return t == "age/pq" || strings.HasPrefix(t, "age/pq/")
+		})) {
+			continue
+		}
+		if vault == "" || it.Vault.ID == vault || it.Vault.Name == vault {
 			out = append(out, it)
 		}
 	}
@@ -181,6 +200,8 @@ func read(dir, ref string, stdout, stderr io.Writer) int {
 		file = "private"
 	case "public key":
 		file = "public"
+	case "password", "recipient":
+		file = parts[2]
 	default:
 		fmt.Fprintf(stderr, "fakeop: unsupported field %q\n", parts[2])
 		return 2

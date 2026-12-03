@@ -31,14 +31,17 @@ func NewDecoder(ctx context.Context, client onepassword.Client, logger *log.Logg
 // Decode parses an identity payload as passed by the age plugin framework.
 // An empty payload yields the default identity.
 func (d *Decoder) Decode(data []byte) (age.Identity, error) {
-	pin, err := DecodePayload(data)
-	if err != nil {
+	p, err := DecodePayload(data)
+	switch {
+	case err != nil:
 		return nil, err
-	}
-	if pin == nil {
+	case p.SSH != nil:
+		return &pinnedIdentity{d: d, pin: *p.SSH}, nil
+	case p.Age != nil:
+		return &agePinnedIdentity{d: d, pin: *p.Age}, nil
+	default:
 		return &defaultIdentity{d: d}, nil
 	}
-	return &pinnedIdentity{d: d, pin: *pin}, nil
 }
 
 // privateKey returns the item's private key, fetching it at most once.

@@ -30,10 +30,10 @@ One binary with two roles, dispatched in `internal/cli`:
 
 - **age plugin**: age runs it as `age-plugin-onepassword --age-plugin=identity-v1`.
   `runPlugin` in `internal/cli/root.go` drives the `filippo.io/age/plugin` state machine. Only
-  `identity-v1` exists; encryption is plain age with an SSH recipient, so there is
-  no recipient-v1 side.
-- **User CLI** (Cobra): `recipients` (list SSH public keys), `identity` (write
-  identity files), `version`.
+  `identity-v1` exists; encryption is plain age with an SSH or `age1pq1…` recipient,
+  so there is no recipient-v1 side.
+- **User CLI** (Cobra): `recipients` (list SSH public keys and `age1pq1…` recipients),
+  `identity` (write identity files), `version`.
 
 Flow of a decrypt:
 
@@ -41,11 +41,16 @@ Flow of a decrypt:
    Empty payload = **default** identity (`default.go`, matches any key); payload v1 =
    **pinned** identity (`pinned.go`, vault ID + item ID + public key, see
    `encoding.go`). Pinned falls back to a fingerprint search if the item moved.
+   Payload v2 = **pinned age** identity (`agepinned.go`, vault ID + item ID + SHA-256 of
+   the `age1pq1…` recipient) for a Password item tagged `age/pq`: pinned only, no
+   fallback search. Its `mlkem768x25519` stanzas carry no tag, so it reads the secret for
+   every file with such a stanza and checks the recipient hash before unwrapping.
 2. `tag.go` matches age's 4-byte SSH stanza tag (SHA-256 prefix of the public key)
    against the SHA-256 fingerprints 1Password lists as metadata.
 3. Only the matching item's private key is fetched, then unwrapped via `agessh`.
    Private keys are cached in memory per process; never logged or written to disk.
-   Files without SSH stanzas must cause zero 1Password calls.
+   Each identity makes zero 1Password calls for files without a stanza it can use
+   (SSH stanzas for SSH identities, `mlkem768x25519` for pinned age identities).
 
 `internal/onepassword` is the only 1Password boundary: the `Client` interface,
 implemented by `OpClient` (shells out to `op`, per-call timeout, error hints in

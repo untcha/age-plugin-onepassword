@@ -5,7 +5,9 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
+	"strings"
 	"testing"
 
 	ageplugin "filippo.io/age/plugin"
@@ -24,9 +26,9 @@ func TestEncodeDefault(t *testing.T) {
 	if err != nil || name != identity.PluginName {
 		t.Fatalf("ParseIdentity = %q, %v", name, err)
 	}
-	pin, err := identity.DecodePayload(data)
-	if err != nil || pin != nil {
-		t.Fatalf("DecodePayload(default) = %v, %v; want nil, nil", pin, err)
+	p, err := identity.DecodePayload(data)
+	if err != nil || p.SSH != nil || p.Age != nil {
+		t.Fatalf("DecodePayload(default) = %+v, %v; want empty Payload", p, err)
 	}
 }
 
@@ -41,9 +43,13 @@ func TestPinnedRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := identity.DecodePayload(data)
+		p, err := identity.DecodePayload(data)
 		if err != nil {
 			t.Fatal(err)
+		}
+		out := p.SSH
+		if out == nil || p.Age != nil {
+			t.Fatalf("payload = %+v, want SSH pin only", p)
 		}
 		if out.VaultID != in.VaultID || out.ItemID != in.ItemID ||
 			!bytes.Equal(out.PubKey.Marshal(), in.PubKey.Marshal()) {
@@ -68,11 +74,18 @@ func TestEncodePinnedRejectsInvalid(t *testing.T) {
 
 func TestDecodePayloadErrors(t *testing.T) {
 	pub := testutil.Ed25519(t).PublicKey.Marshal()
+	hash := identity.RecipientHash("age1pq1example")
 	tests := []struct {
 		name string
 		data []byte
 	}{
-		{"unknown version", payload(2, []byte("v"), []byte("i"), pub)},
+		{"unknown version", payload(3, []byte("v"), []byte("i"), pub)},
+		{"v2 short hash", payload(2, []byte("v"), []byte("i"), hash[:31])},
+		{"v2 long hash", payload(2, []byte("v"), []byte("i"), append(hash[:], 0))},
+		{"v2 missing hash", payload(2, []byte("v"), []byte("i"))},
+		{"v2 trailing bytes", append(payload(2, []byte("v"), []byte("i"), hash[:]), 0xff)},
+		{"v2 invalid vault ID", payload(2, []byte("a/b"), []byte("i"), hash[:])},
+		{"v2 invalid item ID", payload(2, []byte("v"), []byte("../i"), hash[:])},
 		{"missing fields", payload(1, []byte("v"))},
 		{"truncated length", []byte{1, 0}},
 		{"truncated field", []byte{1, 0, 5, 'a'}},
@@ -113,4 +126,47 @@ func ecdsaPub(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return pub.Marshal()
+}
+
+func TestAgePinnedRoundTrip(t *testing.T) {
+	rec := testutil.AgePQ(t).Recipient().String()
+	in := identity.AgePin{VaultID: "vault1", ItemID: "item1", RecipientHash: identity.RecipientHash(rec)}
+	s, err := identity.EncodeAgePinned(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(s, "AGE-PLUGIN-ONEPASSWORD-1") || len(s) >= 200 {
+		t.Fatalf("identity = %q (%d chars), want AGE-PLUGIN-ONEPASSWORD-1… under 200", s, len(s))
+	}
+	_, data, err := ageplugin.ParseIdentity(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := identity.DecodePayload(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.SSH != nil || p.Age == nil || *p.Age != in {
+		t.Fatalf("payload = %+v, want Age pin %+v", p, in)
+	}
+}
+
+func TestRecipientHash(t *testing.T) {
+	if identity.RecipientHash("age1pq1a") == identity.RecipientHash("age1pq1b") {
+		t.Fatal("different recipients hash equal")
+	}
+	if identity.RecipientHash("age1pq1a") != sha256.Sum256([]byte("age1pq1a")) {
+		t.Fatal("RecipientHash is not SHA-256 of the recipient string")
+	}
+}
+
+func TestEncodeAgePinnedRejectsInvalid(t *testing.T) {
+	for name, p := range map[string]identity.AgePin{
+		"empty vault ID":   {ItemID: "i"},
+		"slash in item ID": {VaultID: "v", ItemID: "a/b"},
+	} {
+		if _, err := identity.EncodeAgePinned(p); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
 }

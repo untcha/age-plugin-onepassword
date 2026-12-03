@@ -24,16 +24,42 @@ type SSHKeyItem struct {
 	Fingerprint string // "SHA256:<base64>", as reported by 1Password
 }
 
+// AgeKeyTag marks Password items that hold a post-quantum age key.
+const AgeKeyTag = "age/pq"
+
+// ItemKind tells which kind of key a resolved item holds.
+type ItemKind string
+
+const (
+	KindSSHKey ItemKind = "ssh"    // SSH Key item
+	KindAgePQ  ItemKind = "age-pq" // Password item tagged AgeKeyTag
+)
+
+// Item is the metadata of a resolved item. It never holds secrets.
+type Item struct {
+	Kind      ItemKind
+	ID        string
+	Title     string
+	VaultID   string
+	VaultName string
+}
+
 // Client is the subset of 1Password the plugin needs.
 type Client interface {
 	// ListSSHKeys returns metadata of SSH Key items. No secrets.
 	ListSSHKeys(ctx context.Context) ([]SSHKeyItem, error)
-	// ResolveSSHKey looks up one SSH Key item by vault and item (name or ID).
-	ResolveSSHKey(ctx context.Context, vault, item string) (SSHKeyItem, error)
+	// ListAgeKeys returns metadata of Password items tagged AgeKeyTag. No secrets.
+	ListAgeKeys(ctx context.Context) ([]Item, error)
+	// ResolveItem looks up one SSH Key or age key item by vault and item (name or ID).
+	ResolveItem(ctx context.Context, vault, item string) (Item, error)
 	// PublicKey returns the item's public key in authorized_keys format.
 	PublicKey(ctx context.Context, vaultID, itemID string) ([]byte, error)
 	// PrivateKey returns the item's private key in OpenSSH format.
 	PrivateKey(ctx context.Context, vaultID, itemID string) ([]byte, error)
+	// AgeRecipient returns the item's "recipient" field (age1pq1…).
+	AgeRecipient(ctx context.Context, vaultID, itemID string) ([]byte, error)
+	// AgeSecretKey returns the item's "password" field (AGE-SECRET-KEY-PQ-1…).
+	AgeSecretKey(ctx context.Context, vaultID, itemID string) ([]byte, error)
 }
 
 // ValidID reports whether s is a plausible 1Password vault or item ID:
