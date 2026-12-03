@@ -5,6 +5,18 @@ CLI. Re-run it after significant `op` upgrades or changes to `internal/onepasswo
 
 ## Last run
 
+2026-12-03, `op` 2.43.0, age v1.4.0, macOS, branch `feat/pq-age-keys` — step 10 partial (README key
+snippet, no `ps` check); all passed after the nested-tag fix:
+
+| Check | Result |
+|---|---|
+| Decrypt a PQ file with a pinned age identity | plaintext matches; one `read`, no `item list`; no PQ warning |
+| SSH-only file with the same identity file | "no identity matched", no 1Password call |
+| `op item get` on the PQ item | `"category": "PASSWORD"`, `"tags": ["age/pq"]` |
+| `op item list --tags age/pq` | **also returns items tagged `age/pq/old`**; `ListAgeKeys` now keeps only the exact tag |
+
+## Earlier run, 2026-11-25
+
 2026-11-25, `op` 2.42.0, macOS, plugin v0.5.1 — steps 3–5 and 8 with an item titled `-backup`;
 all passed:
 
@@ -17,7 +29,7 @@ all passed:
 | Decrypt with both pinned identities and `-j onepassword` | all decrypt |
 | `recipients` and `-j onepassword` with the account option set | both work (`--account` before the subcommand) |
 
-## Earlier run, same day
+## Earlier run, also 2026-11-25
 
 2026-11-25, `op` 2.42.0, macOS — partial run for the bulk public-key fetch (issue #6, step 1)
 and titles starting with `-` (issue #9, step 8); all confirmed. The bulk fetch was reverted in
@@ -171,7 +183,37 @@ Use a vault that holds only a test SSH key, and point the plugin at it with
 
    Expect `unknown key "log-file"` both times; in plugin mode age itself prints it.
 
-10. Delete the test files and, if you created them, the test items:
+10. Post-quantum age key. Create the item with the README snippet (title `age-pq-test`), then
+    confirm the facts the code relies on:
+
+    ```sh
+    op item list --categories Password --tags age/pq --vault <vault> --format json | jq '.[].title'
+    op item get age-pq-test --vault <vault> --format json | jq '{category, tags}'
+    op read "op://<vault>/age-pq-test/recipient"
+    ```
+
+    - `item list` must return the item. Also create a Password item tagged `age/pq/old`:
+      `op item list --tags age/pq` returns it too (nested tags), but `recipients` must not list it
+      or report a skipped item.
+    - `item get` must show `"category": "PASSWORD"` and `"tags": ["age/pq"]`.
+    - The README snippet must not leave a file behind or show the secret in `ps`.
+
+    Then list, pin and decrypt:
+
+    ```sh
+    age-plugin-onepassword recipients | grep age1pq1
+    age-plugin-onepassword identity --key "op://<vault>/age-pq-test" -o pq.id
+    echo hi | age -r "$(op read 'op://<vault>/age-pq-test/recipient')" -o pq.age
+    AGE_PLUGIN_ONEPASSWORD_LOG_FILE=/tmp/aop.log AGE_PLUGIN_ONEPASSWORD_LOG_LEVEL=debug \
+      age -d -i pq.id pq.age
+    age -d -i pq.id secret.age   # SSH file: expect "no identity matched", no read in the log
+    ```
+
+    Expect one approval prompt and a single `read` of the `password` field for `pq.age`, no
+    PQ warning from age, and no key material in the log.
+
+11. Delete the test files and, if you created them, the test items:
     `op item delete age-test --vault <vault>` and
     `op item delete "age-test/slash" --vault <vault>` and
-    `op item delete --vault <vault> -- -backup`.
+    `op item delete --vault <vault> -- -backup` and
+    `op item delete age-pq-test --vault <vault>`.
