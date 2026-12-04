@@ -5,7 +5,7 @@ go 1.27.3
 tool filippo.io/age/cmd/age
 
 require (
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	github.com/charmbracelet/log v1.0.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0

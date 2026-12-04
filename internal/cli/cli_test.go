@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
 	ageplugin "filippo.io/age/plugin"
 	"github.com/charmbracelet/log"
 
@@ -69,11 +70,11 @@ func decodePin(t *testing.T, line string) *identity.Pin {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pin, err := identity.DecodePayload(data)
+	p, err := identity.DecodePayload(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pin
+	return p.SSH
 }
 
 func TestDefaultIdentityCommand(t *testing.T) {
@@ -244,7 +245,7 @@ func TestRecipientsCommand(t *testing.T) {
 	if n := c.Count("private"); n != 0 {
 		t.Fatalf("private key reads = %d, want 0", n)
 	}
-	if got, want := c.Calls(), []string{"list", "public vw/iw", "public vp/ip"}; !slices.Equal(got, want) {
+	if got, want := c.Calls(), []string{"list", "public vw/iw", "public vp/ip", "list-age"}; !slices.Equal(got, want) {
 		t.Fatalf("calls = %q, want %q", got, want)
 	}
 
@@ -253,7 +254,7 @@ func TestRecipientsCommand(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0]["vault"] != "Private" || got[0]["item_id"] != "ip" ||
+	if len(got) != 2 || got[0]["vault"] != "Private" || got[0]["item_id"] != "ip" || got[0]["type"] != "ssh" ||
 		got[1]["public_key"] != work.AuthorizedKey {
 		t.Fatalf("json = %v", got)
 	}
@@ -326,7 +327,7 @@ func TestRecipientsSkippedItemFails(t *testing.T) {
 		if !strings.Contains(out, good.AuthorizedKey) || strings.Contains(out, broken.AuthorizedKey) {
 			t.Fatalf("%v: out = %q, want only the good key", args, out)
 		}
-		if !strings.Contains(errOut, "broken") || !strings.Contains(errOut, "1 of 2 SSH Key items skipped") {
+		if !strings.Contains(errOut, "broken") || !strings.Contains(errOut, "1 of 2 items skipped") {
 			t.Fatalf("%v: stderr = %q, want the warning and the skip error", args, errOut)
 		}
 	}
@@ -343,8 +344,20 @@ func (c cancelingClient) ListSSHKeys(context.Context) ([]onepassword.SSHKeyItem,
 	return []onepassword.SSHKeyItem{c.item}, nil
 }
 
-func (c cancelingClient) ResolveSSHKey(context.Context, string, string) (onepassword.SSHKeyItem, error) {
-	return onepassword.SSHKeyItem{}, errors.New("not used")
+func (c cancelingClient) ListAgeKeys(context.Context) ([]onepassword.Item, error) {
+	return nil, nil
+}
+
+func (c cancelingClient) ResolveItem(context.Context, string, string) (onepassword.Item, error) {
+	return onepassword.Item{}, errors.New("not used")
+}
+
+func (c cancelingClient) AgeRecipient(context.Context, string, string) ([]byte, error) {
+	return nil, errors.New("not used")
+}
+
+func (c cancelingClient) AgeSecretKey(context.Context, string, string) ([]byte, error) {
+	return nil, errors.New("not used")
 }
 
 func (c cancelingClient) PublicKey(context.Context, string, string) ([]byte, error) {
@@ -421,5 +434,119 @@ func TestLogFileDirectoryCreated(t *testing.T) {
 	}
 	if _, err := os.Stat(logPath); err != nil {
 		t.Fatalf("log file not created: %v", err)
+	}
+}
+
+func fakeAgeKey(id *age.HybridIdentity, vaultID, vaultName, itemID, title string) fake.AgeKey {
+	return fake.AgeKey{
+		Item:      onepassword.Item{ID: itemID, Title: title, VaultID: vaultID, VaultName: vaultName},
+		Recipient: []byte(id.Recipient().String()),
+		Secret:    []byte(id.String()),
+	}
+}
+
+func decodeAgePin(t *testing.T, line string) *identity.AgePin {
+	t.Helper()
+	_, data, err := ageplugin.ParseIdentity(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := identity.DecodePayload(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Age == nil {
+		t.Fatalf("payload = %+v, want an age pin", p)
+	}
+	return p.Age
+}
+
+func TestAgePinnedIdentityCommand(t *testing.T) {
+	id := testutil.AgePQ(t)
+	rec := id.Recipient().String()
+	c := &fake.Client{AgeKeys: []fake.AgeKey{fakeAgeKey(id, "v1", "Private", "pq", "pq")}}
+	code, out, errOut := run(t, c, "identity", "--key", "op://Private/pq")
+	if code != 0 {
+		t.Fatalf("code = %d, stderr = %s", code, errOut)
+	}
+	pin := decodeAgePin(t, identityLine(t, out))
+	if pin.VaultID != "v1" || pin.ItemID != "pq" || pin.RecipientHash != identity.RecipientHash(rec) {
+		t.Fatalf("pin = %+v, want hash of the recipient", pin)
+	}
+	for _, want := range []string{"# Item: Private/pq", "# Recipient: " + rec} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if want := []string{"resolve Private/pq", "recipient v1/pq"}; !slices.Equal(c.Calls(), want) {
+		t.Fatalf("calls = %v, want %v (no secret read)", c.Calls(), want)
+	}
+}
+
+// TestAgePinnedIdentityUppercaseRecipient: age rejects uppercase age1pq
+// recipients, so a mis-cased field fails here instead of at decrypt time.
+func TestAgePinnedIdentityUppercaseRecipient(t *testing.T) {
+	id := testutil.AgePQ(t)
+	k := fakeAgeKey(id, "v1", "Private", "pq", "pq")
+	k.Recipient = []byte(strings.ToUpper(id.Recipient().String()))
+	code, _, errOut := run(t, &fake.Client{AgeKeys: []fake.AgeKey{k}}, "identity", "--key", "op://Private/pq")
+	if code == 0 || !strings.Contains(errOut, "parse recipient of op://Private/pq") {
+		t.Fatalf("code = %d, stderr = %.200q; want a parse error naming the ref", code, errOut)
+	}
+}
+
+func TestPinnedIdentityMixedKinds(t *testing.T) {
+	k, id := testutil.Ed25519(t), testutil.AgePQ(t)
+	c := &fake.Client{
+		Keys:    []fake.Key{k.FakeKey("v1", "Private", "is", "ssh")},
+		AgeKeys: []fake.AgeKey{fakeAgeKey(id, "v1", "Private", "pq", "pq")},
+	}
+	code, out, errOut := run(t, c, "identity", "--key", "op://Private/ssh", "--key", "op://Private/pq")
+	if code != 0 {
+		t.Fatalf("code = %d, stderr = %s", code, errOut)
+	}
+	ids := identityLines(t, out)
+	if len(ids) != 2 || decodePin(t, ids[0]).ItemID != "is" || decodeAgePin(t, ids[1]).ItemID != "pq" {
+		t.Fatalf("identities = %v", ids)
+	}
+}
+
+func TestAgePinnedIdentityBadRecipient(t *testing.T) {
+	bad := fakeAgeKey(testutil.AgePQ(t), "v1", "Private", "pq", "pq")
+	bad.Recipient = []byte("age1notakey")
+	c := &fake.Client{AgeKeys: []fake.AgeKey{bad}}
+	out := filepath.Join(t.TempDir(), "id")
+	code, _, errOut := run(t, c, "identity", "--key", "op://Private/pq", "-o", out)
+	if code == 0 || !strings.Contains(errOut, "op://Private/pq") {
+		t.Fatalf("code = %d, stderr = %q; want an error naming the ref", code, errOut)
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("output written despite error: %v", err)
+	}
+}
+
+func TestRecipientsWithAgeKeys(t *testing.T) {
+	k, id, broken := testutil.Ed25519(t), testutil.AgePQ(t), testutil.AgePQ(t)
+	brokenKey := fakeAgeKey(broken, "v1", "Private", "ib", "b-broken")
+	brokenKey.Recipient = []byte("garbage")
+	c := &fake.Client{
+		Keys:    []fake.Key{k.FakeKey("v1", "Private", "is", "c-ssh")},
+		AgeKeys: []fake.AgeKey{fakeAgeKey(id, "v1", "Private", "ia", "a-pq"), brokenKey},
+	}
+	code, out, errOut := run(t, c, "recipients", "--json")
+	if code != 1 || !strings.Contains(errOut, "1 of 3 items skipped") {
+		t.Fatalf("code = %d, stderr = %q; want 1 and '1 of 3 items skipped'", code, errOut)
+	}
+	var got []map[string]string
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 ||
+		got[0]["item"] != "a-pq" || got[0]["type"] != "age-pq" || got[0]["public_key"] != id.Recipient().String() ||
+		got[1]["item"] != "c-ssh" || got[1]["type"] != "ssh" {
+		t.Fatalf("json = %v", got)
+	}
+	if n := c.Count("secret"); n != 0 {
+		t.Fatalf("secret reads = %d, want 0", n)
 	}
 }
