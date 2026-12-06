@@ -20,15 +20,19 @@ import (
 	"github.com/untcha/age-plugin-onepassword/internal/onepassword"
 )
 
-const long = `age-plugin-onepassword decrypts age files encrypted to SSH keys stored in 1Password.
-It reads only the one private key a file was encrypted to.
+const long = `age-plugin-onepassword decrypts age files encrypted to post-quantum age keys or SSH
+keys stored in 1Password. It reads only the one secret key a file was encrypted to.
 
-Encrypt with plain age and an SSH public key (no plugin needed):
-  age -r "ssh-ed25519 AAAA…" -o secret.age secret.txt
+Use post-quantum keys (age1pq1…, a Password item tagged "age/pq") for new files: files
+encrypted to SSH keys could be decrypted by a future quantum computer.
+
+Encrypt with plain age and the recipient (no plugin needed):
+  age -r "age1pq1…" -o secret.age secret.txt
 
 Decrypt:
-  age -d -j onepassword secret.age
-  age -d -i op.id secret.age          # identity file from "identity"
+  age-plugin-onepassword identity --key "op://<vault>/<item>" -o op.id
+  age -d -i op.id secret.age
+  age -d -j onepassword secret.age    # SSH keys only
 
 Settings (env or $XDG_CONFIG_HOME/age-plugin-onepassword/config.yaml):
   AGE_PLUGIN_ONEPASSWORD_VAULT, _ACCOUNT, _OP, _TIMEOUT, _LOG_FILE, _LOG_LEVEL`
@@ -96,7 +100,7 @@ func newRootCmd(opts Options) *cobra.Command {
 	a := &app{opts: opts}
 	cmd := &cobra.Command{
 		Use:           "age-plugin-onepassword",
-		Short:         "age plugin for SSH keys stored in 1Password",
+		Short:         "age plugin for post-quantum age keys and SSH keys stored in 1Password",
 		Long:          long,
 		Version:       appmeta.String(),
 		Args:          cobra.NoArgs,
@@ -164,12 +168,12 @@ func setupErrorDecoder(err error) identityDecoder {
 type identityDecoder func(data []byte) (age.Identity, error)
 
 // runPlugin runs the age plugin protocol and turns a non-zero exit code into
-// an exitCodeError. Only identity-v1 exists: encryption uses plain SSH
+// an exitCodeError. Only identity-v1 exists: encryption uses plain age1pq1 or SSH
 // recipients.
 func runPlugin(stateMachine string, decode identityDecoder, opts Options) error {
 	if stateMachine != "identity-v1" {
 		return fmt.Errorf("unsupported age plugin state machine %q: "+
-			"encrypt with an ssh-ed25519 or ssh-rsa recipient (age -r) instead", stateMachine)
+			"encrypt with the age1pq1… (or SSH) recipient (age -r) instead", stateMachine)
 	}
 	p, err := ageplugin.New(identity.PluginName)
 	if err != nil {
