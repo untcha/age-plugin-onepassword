@@ -1,6 +1,6 @@
 # age-plugin-onepassword
 
-![age-plugin-onepassword](assets/readme-header.png)
+![age-plugin-onepassword](assets/readme-header-quantum-key.webp)
 
 An [age](https://age-encryption.org) plugin that decrypts files encrypted to SSH keys or
 post-quantum age keys stored in 1Password. It reads **only the one secret key** a file was
