@@ -38,7 +38,8 @@ task install           # builds with the version from git describe, installs to 
 ## Usage
 
 Create a post-quantum key in 1Password first, see [Post-quantum age keys](#post-quantum-age-keys).
-Then list it, encrypt, pin and decrypt:
+Then list it, encrypt, pin and decrypt. Already using an SSH key? Follow the migration steps
+at the end of that section instead of the `identity` line below.
 
 ```sh
 age-plugin-onepassword recipients
@@ -123,8 +124,19 @@ identity file. SSH and post-quantum pins can share one identity file. Each post-
 reads its secret for every post-quantum file, even one encrypted only to another key, so
 several post-quantum pins in one file mean several reads per decrypt.
 
-To migrate from SSH keys, re-encrypt each file to the new recipient. Files an attacker may
-already have copied stay exposed to a future quantum computer, re-encrypted or not.
+To migrate from SSH keys, pin both keys in one new identity file, so files still encrypted to
+the SSH key keep decrypting while you switch. `-o` never overwrites, so write a new file and
+then replace the old one:
+
+```sh
+age-plugin-onepassword identity --key "op://Private/chezmoi-age" --key "op://Private/chezmoi-pq" \
+  -o ~/.config/age/op-new.id
+mv ~/.config/age/op-new.id ~/.config/age/op.id
+```
+
+Then re-encrypt each file to the new `age1pq1…` recipient. Once no file uses the SSH key, you
+can drop its pin. Files an attacker may already have copied stay exposed to a future quantum
+computer, re-encrypted or not.
 
 ## How it finds the key
 
