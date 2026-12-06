@@ -113,9 +113,17 @@ func TestOpListSSHKeys(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []onepassword.SSHKeyItem{
-			{ID: "iwork", Title: "work-key", VaultID: "vwork", VaultName: "Work", Fingerprint: work.Fingerprint()},
+		want := []onepassword.Item{
 			{
+				Kind:        onepassword.KindSSHKey,
+				ID:          "iwork",
+				Title:       "work-key",
+				VaultID:     "vwork",
+				VaultName:   "Work",
+				Fingerprint: work.Fingerprint(),
+			},
+			{
+				Kind:        onepassword.KindSSHKey,
 				ID:          "ipriv",
 				Title:       "private-key",
 				VaultID:     "vpriv",

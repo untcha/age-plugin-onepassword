@@ -13,7 +13,7 @@ var _ onepassword.Client = (*Client)(nil)
 
 // Key is one SSH Key item with its key material.
 type Key struct {
-	Item       onepassword.SSHKeyItem
+	Item       onepassword.Item // Kind is set by the fake
 	PublicKey  []byte
 	PrivateKey []byte
 }
@@ -33,14 +33,16 @@ type Client struct {
 	calls   []string
 }
 
-func (c *Client) ListSSHKeys(_ context.Context) ([]onepassword.SSHKeyItem, error) {
+func (c *Client) ListSSHKeys(_ context.Context) ([]onepassword.Item, error) {
 	c.calls = append(c.calls, "list")
 	if c.Err != nil {
 		return nil, c.Err
 	}
-	items := make([]onepassword.SSHKeyItem, 0, len(c.Keys))
+	items := make([]onepassword.Item, 0, len(c.Keys))
 	for _, k := range c.Keys {
-		items = append(items, k.Item)
+		it := k.Item
+		it.Kind = onepassword.KindSSHKey
+		items = append(items, it)
 	}
 	return items, nil
 }
@@ -66,13 +68,9 @@ func (c *Client) ResolveItem(_ context.Context, vault, item string) (onepassword
 	}
 	items := make([]onepassword.Item, 0, len(c.Keys)+len(c.AgeKeys))
 	for _, k := range c.Keys {
-		items = append(items, onepassword.Item{
-			Kind:      onepassword.KindSSHKey,
-			ID:        k.Item.ID,
-			Title:     k.Item.Title,
-			VaultID:   k.Item.VaultID,
-			VaultName: k.Item.VaultName,
-		})
+		it := k.Item
+		it.Kind, it.Fingerprint = onepassword.KindSSHKey, "" // like op item get: no fingerprint
+		items = append(items, it)
 	}
 	for _, k := range c.AgeKeys {
 		it := k.Item

@@ -1,4 +1,4 @@
-// Package identity implements age identities backed by SSH keys in 1Password.
+// Package identity implements age identities backed by SSH keys and post-quantum age keys in 1Password.
 package identity
 
 import (

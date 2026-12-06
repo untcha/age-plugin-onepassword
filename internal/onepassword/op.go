@@ -20,7 +20,7 @@ var _ Client = (*OpClient)(nil)
 // OpOptions configures OpClient.
 type OpOptions struct {
 	Bin     string        // op binary; "op" resolves via PATH
-	Vault   string        // optional: limit ListSSHKeys to this vault
+	Vault   string        // optional: limit ListSSHKeys and ListAgeKeys to this vault
 	Account string        // optional: --account for every call
 	Timeout time.Duration // per call; 0 means none
 	Logger  *log.Logger
@@ -42,14 +42,16 @@ func NewOpClient(opts OpOptions) *OpClient {
 	return &OpClient{opts: opts}
 }
 
-func (c *OpClient) ListSSHKeys(ctx context.Context) ([]SSHKeyItem, error) {
+func (c *OpClient) ListSSHKeys(ctx context.Context) ([]Item, error) {
 	raw, err := c.list(ctx, "--categories", "SSH Key")
 	if err != nil {
 		return nil, err
 	}
-	items := make([]SSHKeyItem, 0, len(raw))
+	items := make([]Item, 0, len(raw))
 	for _, r := range raw {
-		items = append(items, r.sshKeyItem())
+		it := r.item(KindSSHKey)
+		it.Fingerprint = r.AdditionalInformation
+		items = append(items, it)
 	}
 	return items, nil
 }
@@ -226,14 +228,4 @@ type opItem struct {
 
 func (r opItem) item(kind ItemKind) Item {
 	return Item{Kind: kind, ID: r.ID, Title: r.Title, VaultID: r.Vault.ID, VaultName: r.Vault.Name}
-}
-
-func (r opItem) sshKeyItem() SSHKeyItem {
-	return SSHKeyItem{
-		ID:          r.ID,
-		Title:       r.Title,
-		VaultID:     r.Vault.ID,
-		VaultName:   r.Vault.Name,
-		Fingerprint: r.AdditionalInformation,
-	}
 }

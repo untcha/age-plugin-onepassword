@@ -63,7 +63,7 @@ func (k Key) Fingerprint() string {
 // FakeKey returns k as an item for fake.Client.
 func (k Key) FakeKey(vaultID, vaultName, itemID, title string) fake.Key {
 	return fake.Key{
-		Item: onepassword.SSHKeyItem{
+		Item: onepassword.Item{
 			ID:          itemID,
 			Title:       title,
 			VaultID:     vaultID,
