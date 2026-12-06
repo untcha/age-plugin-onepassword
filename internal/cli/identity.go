@@ -21,16 +21,19 @@ func newIdentityCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "identity",
 		Short: "Write an age identity file (contains no key material)",
-		Long: `Without --key, writes the default identity. At decrypt time the plugin finds the SSH key
-matching the file in 1Password. Equivalent to "age -d -j onepassword"; makes no 1Password calls.
+		Long: `With --key "op://<vault>/<item>", writes a pinned identity for exactly that item: a
+Password item tagged "age/pq" holding a post-quantum age key, or an SSH Key item. Decrypting
+then needs a single 1Password call. Repeat --key for several keys in one file, e.g. an SSH
+and a post-quantum key while migrating. Reads only public keys and recipients. Nothing is
+written unless every key resolves.
 
-With --key "op://<vault>/<item>", writes a pinned identity for exactly that item: an SSH Key
-item, or a Password item tagged "age/pq" holding a post-quantum age key (pinned only).
-Decrypting then needs a single 1Password call. Repeat --key for several keys in one file.
-Reads only public keys and recipients. Nothing is written unless every key resolves.`,
-		Example: `  age-plugin-onepassword identity -o ~/.config/chezmoi/op.id
-  age-plugin-onepassword identity --key "op://Private/chezmoi-age" -o op.id
-  age-plugin-onepassword identity --key "op://Private/laptop" --key "op://Private/backup" -o op.id`,
+Without --key, writes the default identity for SSH keys only: at decrypt time the plugin
+finds the SSH key matching the file in 1Password. Equivalent to "age -d -j onepassword";
+makes no 1Password calls. Post-quantum keys always need --key.`,
+		Example: `  age-plugin-onepassword identity --key "op://Private/chezmoi-pq" -o op.id
+  age-plugin-onepassword identity --key "op://Private/laptop-pq" --key "op://Private/backup-pq" -o op.id
+  age-plugin-onepassword identity --key "op://Private/chezmoi-age" --key "op://Private/chezmoi-pq" -o op.id
+  age-plugin-onepassword identity -o op.id    # default identity, SSH keys only`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			text := defaultIdentityText()
