@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"filippo.io/age"
 	"github.com/spf13/cobra"
 	"golang.org/x/crypto/ssh"
 
@@ -23,9 +24,10 @@ func newIdentityCmd(a *app) *cobra.Command {
 		Long: `Without --key, writes the default identity. At decrypt time the plugin finds the SSH key
 matching the file in 1Password. Equivalent to "age -d -j onepassword"; makes no 1Password calls.
 
-With --key "op://<vault>/<item>", writes a pinned identity for exactly that SSH Key item.
+With --key "op://<vault>/<item>", writes a pinned identity for exactly that item: an SSH Key
+item, or a Password item tagged "age/pq" holding a post-quantum age key (pinned only).
 Decrypting then needs a single 1Password call. Repeat --key for several keys in one file.
-Reads only public keys. Nothing is written unless every key resolves.`,
+Reads only public keys and recipients. Nothing is written unless every key resolves.`,
 		Example: `  age-plugin-onepassword identity -o ~/.config/chezmoi/op.id
   age-plugin-onepassword identity --key "op://Private/chezmoi-age" -o op.id
   age-plugin-onepassword identity --key "op://Private/laptop" --key "op://Private/backup" -o op.id`,
@@ -41,7 +43,8 @@ Reads only public keys. Nothing is written unless every key resolves.`,
 			return writeOutput(output, a.opts.Stdout, text)
 		},
 	}
-	cmd.Flags().StringArrayVar(&keys, "key", nil, `pin to the SSH Key item at "op://<vault>/<item>" (repeatable)`)
+	cmd.Flags().
+		StringArrayVar(&keys, "key", nil, `pin to the SSH Key or age/pq item at "op://<vault>/<item>" (repeatable)`)
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write to FILE (must not exist) instead of stdout")
 	return cmd
 }
@@ -85,9 +88,13 @@ func pinnedBlock(ctx context.Context, client onepassword.Client, ref string) (bl
 	if err != nil {
 		return "", "", err
 	}
-	it, err := client.ResolveSSHKey(ctx, vault, item)
+	it, err := client.ResolveItem(ctx, vault, item)
 	if err != nil {
 		return "", "", fmt.Errorf("resolve %s: %w", ref, err)
+	}
+	if it.Kind == onepassword.KindAgePQ {
+		block, err = agePinnedBlock(ctx, client, ref, it)
+		return block, it.VaultID + "/" + it.ID, err
 	}
 	raw, err := client.PublicKey(ctx, it.VaultID, it.ID)
 	if err != nil {
@@ -103,6 +110,28 @@ func pinnedBlock(ctx context.Context, client onepassword.Client, ref string) (bl
 	}
 	block = fmt.Sprintf("# Item: %s/%s\n# Recipient: %s\n%s\n", it.VaultName, it.Title, authorizedKey(pub), enc)
 	return block, it.VaultID + "/" + it.ID, nil
+}
+
+// agePinnedBlock returns the identity block for an age/pq item. It reads only
+// the public recipient field, never the secret.
+func agePinnedBlock(ctx context.Context, client onepassword.Client, ref string, it onepassword.Item) (string, error) {
+	raw, err := client.AgeRecipient(ctx, it.VaultID, it.ID)
+	if err != nil {
+		return "", fmt.Errorf("read recipient of %s: %w", ref, err)
+	}
+	rec, err := age.ParseHybridRecipient(string(raw))
+	if err != nil {
+		return "", fmt.Errorf("parse recipient of %s: %w", ref, err)
+	}
+	// Hash the canonical (lowercase) form: decrypt hashes the recipient derived from the secret.
+	canonical := rec.String()
+	enc, err := identity.EncodeAgePinned(identity.AgePin{
+		VaultID: it.VaultID, ItemID: it.ID, RecipientHash: identity.RecipientHash(canonical),
+	})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("# Item: %s/%s\n# Recipient: %s\n%s\n", it.VaultName, it.Title, canonical, enc), nil
 }
 
 func defaultIdentityText() string {

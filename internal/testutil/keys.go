@@ -45,6 +45,16 @@ func RSA(t testing.TB) Key {
 	return newKey(t, priv)
 }
 
+// AgePQ generates a post-quantum (ML-KEM-768 + X25519) age identity.
+func AgePQ(t testing.TB) *age.HybridIdentity {
+	t.Helper()
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // Fingerprint returns the fingerprint as 1Password reports it ("SHA256:…").
 func (k Key) Fingerprint() string {
 	return ssh.FingerprintSHA256(k.PublicKey)
@@ -97,9 +107,9 @@ func newKey(t testing.TB, priv any) Key {
 	pub := signer.PublicKey()
 	var r age.Recipient
 	if pub.Type() == ssh.KeyAlgoED25519 {
-		r, err = agessh.NewEd25519Recipient(pub)
+		r, err = agessh.NewEd25519Recipient(pub) //nolint:staticcheck // SA1019: legacy SSH test fixture.
 	} else {
-		r, err = agessh.NewRSARecipient(pub)
+		r, err = agessh.NewRSARecipient(pub) //nolint:staticcheck // SA1019: legacy SSH test fixture.
 	}
 	if err != nil {
 		t.Fatal(err)

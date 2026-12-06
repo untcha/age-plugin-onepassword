@@ -54,7 +54,7 @@ func TestDefaultTargeted(t *testing.T) {
 }
 
 func TestDefaultNoSSHStanza(t *testing.T) {
-	x, err := age.GenerateX25519Identity()
+	x, err := age.GenerateX25519Identity() //nolint:staticcheck // SA1019: test fixture for legacy SSH/X25519 recipients.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestDefaultLocked(t *testing.T) {
 
 func TestDefaultMultiRecipient(t *testing.T) {
 	target := testutil.Ed25519(t)
-	x, err := age.GenerateX25519Identity()
+	x, err := age.GenerateX25519Identity() //nolint:staticcheck // SA1019: test fixture for legacy SSH/X25519 recipients.
 	if err != nil {
 		t.Fatal(err)
 	}

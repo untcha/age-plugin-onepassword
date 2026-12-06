@@ -57,7 +57,7 @@ func TestTagFromPubKey(t *testing.T) {
 func TestStanzaTags(t *testing.T) {
 	ed := testutil.Ed25519(t)
 	rsaKey := testutil.RSA(t)
-	x, err := age.GenerateX25519Identity()
+	x, err := age.GenerateX25519Identity() //nolint:staticcheck // SA1019: test fixture for legacy SSH/X25519 recipients.
 	if err != nil {
 		t.Fatal(err)
 	}

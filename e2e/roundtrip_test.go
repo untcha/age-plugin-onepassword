@@ -27,9 +27,11 @@ func TestIntegrationRoundTrip(t *testing.T) {
 	age := filepath.Join(bin, "age")
 
 	target, other, absent := testutil.Ed25519(t), testutil.Ed25519(t), testutil.Ed25519(t)
+	pq := testutil.AgePQ(t)
 	fixtures := testutil.WriteFakeOpDir(t,
 		testutil.OpItem{Key: other, VaultID: "v1", VaultName: "Private", ItemID: "other", Title: "other"},
 		testutil.OpItem{Key: target, VaultID: "v1", VaultName: "Private", ItemID: "target", Title: "target"},
+		testutil.OpItem{Age: pq, VaultID: "v1", VaultName: "Private", ItemID: "pq", Title: "pq"},
 	)
 	logPath := filepath.Join(t.TempDir(), "op.log")
 	env := append(baseEnv(),
@@ -64,6 +66,59 @@ func TestIntegrationRoundTrip(t *testing.T) {
 		}
 		if got := readLog(t, logPath); !slices.Equal(got, []string{readTarget}) {
 			t.Fatalf("op calls = %q, want only %q", got, readTarget)
+		}
+	})
+
+	const readPQ = "read op://v1/pq/password"
+	plugin := filepath.Join(bin, "age-plugin-onepassword")
+
+	pqCiphertext, encErr := run(t, env, plaintext, age, "-r", pq.Recipient().String())
+	if strings.Contains(encErr, "quantum") {
+		t.Fatalf("encrypting to age1pq warned: %q", encErr)
+	}
+
+	t.Run("pq pinned identity", func(t *testing.T) {
+		idFile := filepath.Join(t.TempDir(), "pq.id")
+		mustRun(t, env, "", plugin, "identity", "--key", "op://Private/pq", "-o", idFile)
+		resetLog(t, logPath)
+		got, decErr := run(t, env, pqCiphertext, age, "-d", "-i", idFile)
+		if got != plaintext {
+			t.Fatalf("plaintext = %q", got)
+		}
+		t.Logf("age -d stderr (PQ warning check): %q", decErr)
+		if got := readLog(t, logPath); !slices.Equal(got, []string{readPQ}) {
+			t.Fatalf("op calls = %q, want only %q", got, readPQ)
+		}
+	})
+
+	t.Run("mixed identity file", func(t *testing.T) {
+		idFile := filepath.Join(t.TempDir(), "mixed.id")
+		mustRun(
+			t,
+			env,
+			"",
+			plugin,
+			"identity",
+			"--key",
+			"op://Private/target",
+			"--key",
+			"op://Private/pq",
+			"-o",
+			idFile,
+		)
+		resetLog(t, logPath)
+		if got := mustRun(t, env, ciphertext, age, "-d", "-i", idFile); got != plaintext {
+			t.Fatalf("plaintext = %q", got)
+		}
+		if got := readLog(t, logPath); !slices.Equal(got, []string{readTarget}) {
+			t.Fatalf("op calls = %q, want only %q (no age secret read for an SSH file)", got, readTarget)
+		}
+		resetLog(t, logPath)
+		if got := mustRun(t, env, pqCiphertext, age, "-d", "-i", idFile); got != plaintext {
+			t.Fatalf("plaintext = %q", got)
+		}
+		if got := readLog(t, logPath); !slices.Equal(got, []string{readPQ}) {
+			t.Fatalf("op calls = %q, want only %q (no SSH key read for a PQ file)", got, readPQ)
 		}
 	})
 
@@ -120,7 +175,7 @@ func baseEnv() []string {
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "AGE_PLUGIN_ONEPASSWORD_") || strings.HasPrefix(kv, "FAKEOP_") ||
 			strings.HasPrefix(kv, "PATH=") || strings.HasPrefix(kv, "XDG_CONFIG_HOME=") ||
-			strings.HasPrefix(kv, "AGEDEBUG=") {
+			strings.HasPrefix(kv, "AGEDEBUG=") || strings.HasPrefix(kv, "AGE_PQC_") {
 			continue
 		}
 		env = append(env, kv)
@@ -130,13 +185,20 @@ func baseEnv() []string {
 
 func mustRun(t *testing.T, env []string, stdin, name string, args ...string) string {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
+	stdout, _ := run(t, env, stdin, name, args...)
+	return stdout
+}
+
+// run runs name and fails the test on a non-zero exit; it returns stdout and stderr.
+func run(t *testing.T, env []string, stdin, name string, args ...string) (stdout, stderr string) {
+	t.Helper()
+	var out, errb bytes.Buffer
 	cmd := exec.Command(name, args...) //nolint:gosec // G204: test binaries.
-	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, strings.NewReader(stdin), &stdout, &stderr
+	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, strings.NewReader(stdin), &out, &errb
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("%s %v: %v\n%s", filepath.Base(name), args, err, stderr.String())
+		t.Fatalf("%s %.80v: %v\n%s", filepath.Base(name), args, err, errb.String())
 	}
-	return stdout.String()
+	return out.String(), errb.String()
 }
 
 func resetLog(t *testing.T, path string) {
