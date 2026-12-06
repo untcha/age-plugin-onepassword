@@ -25,7 +25,7 @@ encrypted to.
 
 ## Install
 
-Requires Go 1.27.1 and [Task](https://taskfile.dev).
+Requires Go 1.27.3 and [Task](https://taskfile.dev).
 
 ```sh
 git clone https://github.com/untcha/age-plugin-onepassword
