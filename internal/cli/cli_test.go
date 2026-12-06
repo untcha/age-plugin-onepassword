@@ -337,11 +337,11 @@ func TestRecipientsSkippedItemFails(t *testing.T) {
 // simulating a Ctrl-C/timeout landing mid-loop.
 type cancelingClient struct {
 	cancel context.CancelFunc
-	item   onepassword.SSHKeyItem
+	item   onepassword.Item
 }
 
-func (c cancelingClient) ListSSHKeys(context.Context) ([]onepassword.SSHKeyItem, error) {
-	return []onepassword.SSHKeyItem{c.item}, nil
+func (c cancelingClient) ListSSHKeys(context.Context) ([]onepassword.Item, error) {
+	return []onepassword.Item{c.item}, nil
 }
 
 func (c cancelingClient) ListAgeKeys(context.Context) ([]onepassword.Item, error) {
@@ -374,7 +374,7 @@ func (c cancelingClient) PrivateKey(context.Context, string, string) ([]byte, er
 func TestRecipientsContextCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := cancelingClient{cancel: cancel, item: onepassword.SSHKeyItem{ID: "i1", VaultID: "v1", Title: "target"}}
+	c := cancelingClient{cancel: cancel, item: onepassword.Item{ID: "i1", VaultID: "v1", Title: "target"}}
 
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	var out, errb bytes.Buffer

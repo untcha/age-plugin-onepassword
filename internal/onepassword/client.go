@@ -15,15 +15,6 @@ const maxIDLength = 255
 // ErrNotFound reports a vault or item that does not exist.
 var ErrNotFound = errors.New("1password: item not found")
 
-// SSHKeyItem is the metadata of an SSH Key item. It never holds secrets.
-type SSHKeyItem struct {
-	ID          string
-	Title       string
-	VaultID     string
-	VaultName   string
-	Fingerprint string // "SHA256:<base64>", as reported by 1Password
-}
-
 // AgeKeyTag marks Password items that hold a post-quantum age key.
 const AgeKeyTag = "age/pq"
 
@@ -35,19 +26,20 @@ const (
 	KindAgePQ  ItemKind = "age-pq" // Password item tagged AgeKeyTag
 )
 
-// Item is the metadata of a resolved item. It never holds secrets.
+// Item is the metadata of an item. It never holds secrets.
 type Item struct {
-	Kind      ItemKind
-	ID        string
-	Title     string
-	VaultID   string
-	VaultName string
+	Kind        ItemKind
+	ID          string
+	Title       string
+	VaultID     string
+	VaultName   string
+	Fingerprint string // set by ListSSHKeys only: "SHA256:<base64>", as reported by 1Password
 }
 
 // Client is the subset of 1Password the plugin needs.
 type Client interface {
 	// ListSSHKeys returns metadata of SSH Key items. No secrets.
-	ListSSHKeys(ctx context.Context) ([]SSHKeyItem, error)
+	ListSSHKeys(ctx context.Context) ([]Item, error)
 	// ListAgeKeys returns metadata of Password items tagged AgeKeyTag. No secrets.
 	ListAgeKeys(ctx context.Context) ([]Item, error)
 	// ResolveItem looks up one SSH Key or age key item by vault and item (name or ID).
