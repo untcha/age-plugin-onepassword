@@ -12,6 +12,12 @@ encrypted to.
 - Ed25519 and RSA SSH keys (the types both 1Password and age support), and
   [post-quantum age keys](#post-quantum-age-keys) (`age1pq1…`).
 
+> [!WARNING]
+> **Use post-quantum age keys for new files, not SSH keys.** Files encrypted to an SSH key
+> could be decrypted by a future quantum computer, and age v1.4.0+ warns about them. SSH key
+> support stays so existing files keep decrypting. Create a
+> [post-quantum key](#post-quantum-age-keys) and re-encrypt your files to it.
+
 ## Requirements
 
 - [1Password CLI](https://developer.1password.com/docs/cli/) (`op`), signed in or with desktop app integration
@@ -31,46 +37,49 @@ task install           # builds with the version from git describe, installs to 
 
 ## Usage
 
-List SSH public keys in 1Password:
+Create a post-quantum key in 1Password first, see [Post-quantum age keys](#post-quantum-age-keys).
+Then list it, encrypt, pin and decrypt:
 
 ```sh
 age-plugin-onepassword recipients
-# op://<vault ID>/<item ID> (Private/chezmoi-age): ssh-ed25519 AAAAC3Nz…
+# op://<vault ID>/<item ID> (Private/chezmoi-pq): age1pq1…
+
+age -r "age1pq1…" -o secret.age secret.txt     # plain age, no plugin, no warning
+age-plugin-onepassword identity --key "op://Private/chezmoi-pq" -o ~/.config/age/op.id
+age -d -i ~/.config/age/op.id secret.age
 ```
 
 The `op://` reference uses IDs, so it works with `identity --key` even when titles repeat or
 names contain `/`. The vault and item names follow in parentheses. `--json` prints both as
-separate fields.
-
-Encrypt (plain age):
-
-```sh
-age -r "ssh-ed25519 AAAAC3Nz…" -o secret.age secret.txt
-```
-
-Decrypt:
-
-```sh
-age -d -j onepassword secret.age
-```
+separate fields, plus `type` (`age-pq` or `ssh`).
 
 ### Identity files
 
-For tools that need an identity file instead of `-j`:
+An identity file contains no key material, only references to 1Password items. `-o` never
+overwrites an existing file. Several pins can share one file (e.g. laptop + backup):
 
 ```sh
-# Default identity: finds the matching key at decrypt time. Same on every machine.
-age-plugin-onepassword identity -o ~/.config/age/op.id
-
-# Pinned identity: exactly one item, one 1Password call per decrypt.
-age-plugin-onepassword identity --key "op://Private/chezmoi-age" -o ~/.config/age/op.id
-
-# Several pinned keys in one file (e.g. laptop + backup).
-age-plugin-onepassword identity --key "op://Private/laptop" --key "op://Private/backup" -o ~/.config/age/op.id
+age-plugin-onepassword identity --key "op://Private/laptop-pq" --key "op://Private/backup-pq" -o ~/.config/age/op.id
 ```
 
-Neither contains key material. `-o` never overwrites an existing file. A pinned identity survives the item being moved or recreated
-(it falls back to a fingerprint search and logs a warning to regenerate it).
+### SSH keys (existing files)
+
+SSH keys still decrypt, so files encrypted before the switch keep working. Don't encrypt new
+files to them (see the warning above). `recipients` lists SSH keys too (`ssh-ed25519 AAAAC3Nz…`).
+
+```sh
+# Decrypt without an identity file: finds the matching SSH key at decrypt time.
+age -d -j onepassword secret.age
+
+# Default identity file for SSH keys: same on every machine.
+age-plugin-onepassword identity -o ~/.config/age/op.id
+
+# Pinned SSH key; can share a file with post-quantum pins.
+age-plugin-onepassword identity --key "op://Private/chezmoi-age" -o ~/.config/age/op.id
+```
+
+A pinned SSH identity survives the item being moved or recreated (it falls back to a
+fingerprint search and logs a warning to regenerate it).
 
 ## Post-quantum age keys
 
@@ -103,14 +112,7 @@ template=$(age-keygen -pq 2>/dev/null | jq -Rn '
   unset template
 ```
 
-Then list, encrypt and pin:
-
-```sh
-age-plugin-onepassword recipients              # shows the age1pq1… recipient
-age -r "age1pq1…" -o secret.age secret.txt     # plain age, no warning
-age-plugin-onepassword identity --key "op://Private/chezmoi-pq" -o ~/.config/age/op.id
-age -d -i ~/.config/age/op.id secret.age
-```
+Then list, encrypt, pin and decrypt as shown in [Usage](#usage).
 
 Post-quantum keys work with **pinned identities only**. Their stanzas carry no tag, so a
 default identity would have to fetch every secret to find the right one. A pinned identity
@@ -159,7 +161,7 @@ temp directory as working directory. Missing parent directories of `log_file` ar
 ## Debugging
 
 ```sh
-AGEDEBUG=plugin age -d -j onepassword secret.age
+AGEDEBUG=plugin age -d -i ~/.config/age/op.id secret.age
 ```
 
 age then shows the plugin's debug logs on stderr. Note: age itself also prints the whole plugin
@@ -173,10 +175,11 @@ encryption = "age"
 [age]
   command    = "age"
   identity   = "~/.config/chezmoi/op.id"
-  recipient  = "ssh-ed25519 AAAAC3Nz… chezmoi-age"
+  recipient  = "age1pq1…"
 ```
 
-Create the identity with `age-plugin-onepassword identity [--key op://…] -o ~/.config/chezmoi/op.id`.
+Create the identity with `age-plugin-onepassword identity --key op://<vault>/<item> -o ~/.config/chezmoi/op.id`
+for the [post-quantum item](#post-quantum-age-keys).
 
 ## Security notes
 
