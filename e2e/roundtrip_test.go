@@ -122,6 +122,56 @@ func TestIntegrationRoundTrip(t *testing.T) {
 		}
 	})
 
+	t.Run("two pq pins in different vaults", func(t *testing.T) {
+		private, work := testutil.AgePQ(t), testutil.AgePQ(t)
+		privateItem := testutil.OpItem{Age: private, VaultID: "v1", VaultName: "Private", ItemID: "pqp", Title: "pqp"}
+		workItem := testutil.OpItem{Age: work, VaultID: "v2", VaultName: "Work", ItemID: "pqw", Title: "pqw"}
+		both := slices.Concat(env, []string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, privateItem, workItem)})
+		workOnly := slices.Concat(
+			env,
+			[]string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, workItem)},
+		) // Private vault not reachable
+
+		idFile := filepath.Join(t.TempDir(), "two.id")
+		mustRun(t, both, "", plugin, "identity",
+			"--key", "op://Private/pqp", "--key", "op://Work/pqw", "-o", idFile)
+		ct := mustRun(t, both, plaintext, age, "-r", private.Recipient().String(), "-r", work.Recipient().String())
+		const readPrivate, readWork = "read op://v1/pqp/password", "read op://v2/pqw/password"
+
+		t.Run("first pin decrypts", func(t *testing.T) {
+			resetLog(t, logPath)
+			if got := mustRun(t, both, ct, age, "-d", "-i", idFile); got != plaintext {
+				t.Fatalf("plaintext = %q", got)
+			}
+			if got := readLog(t, logPath); !slices.Equal(got, []string{readPrivate}) {
+				t.Fatalf("op calls = %q, want only %q", got, readPrivate)
+			}
+		})
+
+		t.Run("missing first item falls through to second pin", func(t *testing.T) {
+			resetLog(t, logPath)
+			if got := mustRun(t, workOnly, ct, age, "-d", "-i", idFile); got != plaintext {
+				t.Fatalf("plaintext = %q", got)
+			}
+			if got, want := readLog(t, logPath), []string{readPrivate, readWork}; !slices.Equal(got, want) {
+				t.Fatalf("op calls = %q, want %q", got, want)
+			}
+		})
+
+		t.Run("other op error stops decryption", func(t *testing.T) {
+			resetLog(t, logPath)
+			cmd := exec.Command(age, "-d", "-i", idFile) //nolint:gosec // G204: test binary.
+			cmd.Env = slices.Concat(both, []string{"FAKEOP_FAIL=You are not currently signed in."})
+			cmd.Stdin = strings.NewReader(ct)
+			if err := cmd.Run(); err == nil {
+				t.Fatal("decrypt succeeded, want failure")
+			}
+			if got := readLog(t, logPath); !slices.Equal(got, []string{readPrivate}) {
+				t.Fatalf("op calls = %q, want only %q (no fall-through on a hard error)", got, readPrivate)
+			}
+		})
+	})
+
 	t.Run("plugin-mode setup error surfaces through age", func(t *testing.T) {
 		// F1: a config error must reach age's own stderr without AGEDEBUG=plugin,
 		// via the identity-v1 protocol, not just the plugin's own stderr (which
