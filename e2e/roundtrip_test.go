@@ -122,54 +122,120 @@ func TestIntegrationRoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("two pq pins in different vaults", func(t *testing.T) {
-		private, work := testutil.AgePQ(t), testutil.AgePQ(t)
-		privateItem := testutil.OpItem{Age: private, VaultID: "v1", VaultName: "Private", ItemID: "pqp", Title: "pqp"}
-		workItem := testutil.OpItem{Age: work, VaultID: "v2", VaultName: "Work", ItemID: "pqw", Title: "pqw"}
-		both := slices.Concat(env, []string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, privateItem, workItem)})
-		workOnly := slices.Concat(
-			env,
-			[]string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, workItem)},
-		) // Private vault not reachable
+	// Two pins from different vaults, Private first; the file is encrypted to both keys.
+	sshPrivate, sshWork := testutil.Ed25519(t), testutil.Ed25519(t)
+	pqPrivate, pqWork := testutil.AgePQ(t), testutil.AgePQ(t)
+	const listSSH = "item list --categories SSH Key --format json"
+	for _, tc := range []struct {
+		name                  string
+		private, work         testutil.OpItem
+		recipients            []string
+		readPrivate, readWork string
+		fallThrough           []string // op calls when the Private item is missing
+	}{
+		{
+			name:        "pq",
+			private:     testutil.OpItem{Age: pqPrivate, VaultID: "v1", VaultName: "Private", ItemID: "pqp", Title: "pqp"},
+			work:        testutil.OpItem{Age: pqWork, VaultID: "v2", VaultName: "Work", ItemID: "pqw", Title: "pqw"},
+			recipients:  []string{pqPrivate.Recipient().String(), pqWork.Recipient().String()},
+			readPrivate: "read op://v1/pqp/password",
+			readWork:    "read op://v2/pqw/password",
+			fallThrough: []string{"read op://v1/pqp/password", "read op://v2/pqw/password"},
+		},
+		{
+			name:        "ssh",
+			private:     testutil.OpItem{Key: sshPrivate, VaultID: "v1", VaultName: "Private", ItemID: "sshp", Title: "sshp"},
+			work:        testutil.OpItem{Key: sshWork, VaultID: "v2", VaultName: "Work", ItemID: "sshw", Title: "sshw"},
+			recipients:  []string{sshPrivate.AuthorizedKey, sshWork.AuthorizedKey},
+			readPrivate: "read op://v1/sshp/private key?ssh-format=openssh",
+			readWork:    "read op://v2/sshw/private key?ssh-format=openssh",
+			// A missing SSH pin first searches by fingerprint, then gives up.
+			fallThrough: []string{
+				"read op://v1/sshp/private key?ssh-format=openssh", listSSH,
+				"read op://v2/sshw/private key?ssh-format=openssh",
+			},
+		},
+	} {
+		t.Run("two "+tc.name+" pins in different vaults", func(t *testing.T) {
+			both := slices.Concat(env, []string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, tc.private, tc.work)})
+			workOnly := slices.Concat(env, []string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, tc.work)})
 
-		idFile := filepath.Join(t.TempDir(), "two.id")
-		mustRun(t, both, "", plugin, "identity",
-			"--key", "op://Private/pqp", "--key", "op://Work/pqw", "-o", idFile)
-		ct := mustRun(t, both, plaintext, age, "-r", private.Recipient().String(), "-r", work.Recipient().String())
-		const readPrivate, readWork = "read op://v1/pqp/password", "read op://v2/pqw/password"
+			idFile := filepath.Join(t.TempDir(), "two.id")
+			mustRun(t, both, "", plugin, "identity",
+				"--key", "op://Private/"+tc.private.Title, "--key", "op://Work/"+tc.work.Title, "-o", idFile)
+			args := []string{}
+			for _, r := range tc.recipients {
+				args = append(args, "-r", r)
+			}
+			ct := mustRun(t, both, plaintext, age, args...)
 
-		t.Run("first pin decrypts", func(t *testing.T) {
-			resetLog(t, logPath)
-			if got := mustRun(t, both, ct, age, "-d", "-i", idFile); got != plaintext {
-				t.Fatalf("plaintext = %q", got)
-			}
-			if got := readLog(t, logPath); !slices.Equal(got, []string{readPrivate}) {
-				t.Fatalf("op calls = %q, want only %q", got, readPrivate)
-			}
+			t.Run("first pin decrypts", func(t *testing.T) {
+				resetLog(t, logPath)
+				if got := mustRun(t, both, ct, age, "-d", "-i", idFile); got != plaintext {
+					t.Fatalf("plaintext = %q", got)
+				}
+				if got := readLog(t, logPath); !slices.Equal(got, []string{tc.readPrivate}) {
+					t.Fatalf("op calls = %q, want only %q", got, tc.readPrivate)
+				}
+			})
+
+			t.Run("missing first item falls through to second pin", func(t *testing.T) {
+				resetLog(t, logPath)
+				if got := mustRun(t, workOnly, ct, age, "-d", "-i", idFile); got != plaintext {
+					t.Fatalf("plaintext = %q", got)
+				}
+				if got := readLog(t, logPath); !slices.Equal(got, tc.fallThrough) {
+					t.Fatalf("op calls = %q, want %q", got, tc.fallThrough)
+				}
+			})
+
+			t.Run("other op error stops decryption", func(t *testing.T) {
+				resetLog(t, logPath)
+				cmd := exec.Command(age, "-d", "-i", idFile) //nolint:gosec // G204: test binary.
+				cmd.Env = slices.Concat(both, []string{"FAKEOP_FAIL=You are not currently signed in."})
+				cmd.Stdin = strings.NewReader(ct)
+				if err := cmd.Run(); err == nil {
+					t.Fatal("decrypt succeeded, want failure")
+				}
+				if got := readLog(t, logPath); !slices.Equal(got, []string{tc.readPrivate}) {
+					t.Fatalf("op calls = %q, want only %q (no fall-through on a hard error)", got, tc.readPrivate)
+				}
+			})
 		})
+	}
 
-		t.Run("missing first item falls through to second pin", func(t *testing.T) {
-			resetLog(t, logPath)
-			if got := mustRun(t, workOnly, ct, age, "-d", "-i", idFile); got != plaintext {
-				t.Fatalf("plaintext = %q", got)
-			}
-			if got, want := readLog(t, logPath), []string{readPrivate, readWork}; !slices.Equal(got, want) {
-				t.Fatalf("op calls = %q, want %q", got, want)
-			}
-		})
+	t.Run("ssh and pq pins in different vaults", func(t *testing.T) {
+		sshItem := testutil.OpItem{Key: sshPrivate, VaultID: "v1", VaultName: "Private", ItemID: "sshp", Title: "sshp"}
+		pqItem := testutil.OpItem{Age: pqWork, VaultID: "v2", VaultName: "Work", ItemID: "pqw", Title: "pqw"}
+		both := slices.Concat(env, []string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, sshItem, pqItem)})
+		pqOnly := slices.Concat(env, []string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, pqItem)})
 
-		t.Run("other op error stops decryption", func(t *testing.T) {
-			resetLog(t, logPath)
-			cmd := exec.Command(age, "-d", "-i", idFile) //nolint:gosec // G204: test binary.
-			cmd.Env = slices.Concat(both, []string{"FAKEOP_FAIL=You are not currently signed in."})
-			cmd.Stdin = strings.NewReader(ct)
-			if err := cmd.Run(); err == nil {
-				t.Fatal("decrypt succeeded, want failure")
-			}
-			if got := readLog(t, logPath); !slices.Equal(got, []string{readPrivate}) {
-				t.Fatalf("op calls = %q, want only %q (no fall-through on a hard error)", got, readPrivate)
-			}
-		})
+		idFile := filepath.Join(t.TempDir(), "mixed.id")
+		mustRun(t, both, "", plugin, "identity", "--key", "op://Private/sshp", "--key", "op://Work/pqw", "-o", idFile)
+		sshCT := mustRun(t, both, plaintext, age, "-r", sshPrivate.AuthorizedKey)
+		pqCT := mustRun(t, both, plaintext, age, "-r", pqWork.Recipient().String())
+		const readSSH, readPQWork = "read op://v1/sshp/private key?ssh-format=openssh", "read op://v2/pqw/password"
+
+		for _, c := range []struct {
+			name, ct string
+			env      []string
+			want     []string
+		}{
+			{"ssh file reads only the ssh pin", sshCT, both, []string{readSSH}},
+			{"pq file reads only the pq pin", pqCT, both, []string{readPQWork}},
+			// An SSH pin never touches its vault for a file without SSH stanzas.
+			{"pq file without the ssh vault", pqCT, pqOnly, []string{readPQWork}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				resetLog(t, logPath)
+				if got := mustRun(t, c.env, c.ct, age, "-d", "-i", idFile); got != plaintext {
+					t.Fatalf("plaintext = %q", got)
+				}
+				if got := readLog(t, logPath); !slices.Equal(got, c.want) {
+					t.Fatalf("op calls = %q, want %q", got, c.want)
+				}
+			})
+		}
 	})
 
 	t.Run("plugin-mode setup error surfaces through age", func(t *testing.T) {
