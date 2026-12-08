@@ -63,11 +63,11 @@ overwrites an existing file. Several pins can share one file (e.g. laptop + back
 age-plugin-onepassword identity --key "op://Private/laptop-pq" --key "op://Private/backup-pq" -o ~/.config/age/op.id
 ```
 
-Pins can come from different vaults. Each pin stores its vault ID, so the `vault` setting
-(see [Configuration](#configuration)) does not apply to it:
+Pins can come from different vaults. Each pin stores its vault ID, so it is read from its own
+vault, whatever the `vault` setting (see [Configuration](#configuration)) says:
 
 ```sh
-age-plugin-onepassword identity --key "op://Private/laptop-pq" --key "op://Work/team-pq" -o ~/.config/age/op.id
+age-plugin-onepassword identity --key "op://VaultA/laptop-pq" --key "op://VaultB/backup-pq" -o ~/.config/age/op.id
 ```
 
 ### SSH keys (existing files)
