@@ -89,6 +89,16 @@ age-plugin-onepassword identity --key "op://Private/chezmoi-age" -o ~/.config/ag
 A pinned SSH identity survives the item being moved or recreated (it falls back to a
 fingerprint search and logs a warning to regenerate it).
 
+Pinned vs default identity:
+
+| | Default (`-j onepassword` or `identity` without `--key`) | Pinned (`identity --key …`) |
+|---|---|---|
+| Key types | SSH only | SSH and post-quantum |
+| 1Password calls per file | list SSH keys + read the matching private key | read 1 key per pin tried |
+| `vault` setting | limits the search | ignored, except the SSH fallback search |
+| Item moved or recreated | found again by the search | SSH: fingerprint search; post-quantum: fails, regenerate |
+| Identity file | none, or the same file on every machine | one file per set of pinned items |
+
 ## Post-quantum age keys
 
 Since v1.4.0, age warns about every non-post-quantum key, SSH keys included
