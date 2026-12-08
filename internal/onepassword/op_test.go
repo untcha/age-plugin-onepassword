@@ -292,12 +292,8 @@ func TestOpMissingVaultIsNotFound(t *testing.T) {
 	dir, _, _ := twoVaults(t)
 	setup(t, dir)
 	t.Setenv("FAKEOP_FAIL", `could not read secret 'op://vx/i1/password': "vx" isn't a vault in this account`)
-	if _, err := newClient(
-		onepassword.OpOptions{},
-	).AgeSecretKey(t.Context(), "vx", "i1"); !errors.Is(
-		err,
-		onepassword.ErrNotFound,
-	) {
+	_, err := newClient(onepassword.OpOptions{}).AgeSecretKey(t.Context(), "vx", "i1")
+	if !errors.Is(err, onepassword.ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 }
