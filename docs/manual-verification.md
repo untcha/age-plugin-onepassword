@@ -5,13 +5,15 @@ CLI. Re-run it after significant `op` upgrades or changes to `internal/onepasswo
 
 ## Last run
 
-2026-12-11, `op` 2.43.0, macOS — partial check for control characters in titles (issue #21),
-with a throwaway Password item; plugin step 11 not yet run against real `op`:
+2026-12-11, `op` 2.43.0, macOS, branch `fix/sanitize-item-names` — control characters in titles
+(issue #21): a throwaway Password item, then step 11; all passed:
 
 | Check | Result |
 |---|---|
 | `op item create --dry-run` with a newline and `\x1b[31m` in the title | accepted, title unchanged |
 | `op item create` with that title, then `op item get` and `op item list` | stored and returned unchanged (`\n`, `\u001b` in JSON) |
+| Step 11 `identity` | one `# Item: Private/age-test-ctrl?AGE-PLUGIN-ONEPASSWORD-1FAKE?[31m` line, one identity line |
+| Step 11 `recipients` | the item on one line, `?` in place of control characters, no ESC byte |
 
 ## Earlier run, 2026-12-03
 
