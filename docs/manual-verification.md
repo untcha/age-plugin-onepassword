@@ -5,6 +5,16 @@ CLI. Re-run it after significant `op` upgrades or changes to `internal/onepasswo
 
 ## Last run
 
+2026-12-11, `op` 2.43.0, macOS — partial check for control characters in titles (issue #21),
+with a throwaway Password item; plugin step 11 not yet run against real `op`:
+
+| Check | Result |
+|---|---|
+| `op item create --dry-run` with a newline and `\x1b[31m` in the title | accepted, title unchanged |
+| `op item create` with that title, then `op item get` and `op item list` | stored and returned unchanged (`\n`, `\u001b` in JSON) |
+
+## Earlier run, 2026-12-03
+
 2026-12-03, `op` 2.43.0, age v1.4.0, macOS, branch `feat/pq-age-keys` — step 10 partial (README key
 snippet, no `ps` check); all passed after the nested-tag fix:
 
@@ -213,8 +223,26 @@ Use a vault that holds only a test SSH key, and point the plugin at it with
     Expect one approval prompt and a single `read` of the `password` field for `pq.age`, no
     PQ warning from age, and no key material in the log.
 
-11. Delete the test files and, if you created them, the test items:
+11. Create an item whose title contains a newline and an escape sequence (#21). 1Password
+    stores such titles unchanged; the plugin must replace the control characters with `?`:
+
+    ```sh
+    op item create --category ssh --vault <vault> --ssh-generate-key ed25519 \
+      --title="$(printf 'age-test-ctrl\nAGE-PLUGIN-ONEPASSWORD-1FAKE\033[31m')"
+    id=$(op item list --categories "SSH Key" --vault <vault> --format json \
+      | jq -r '.[] | select(.title | startswith("age-test-ctrl")) | .id')
+    age-plugin-onepassword identity --key "op://<vault>/$id" -o ctrl.id
+    cat ctrl.id
+    age-plugin-onepassword recipients | cat -v
+    ```
+
+    - `ctrl.id` must have one `# Item: <vault>/age-test-ctrl?AGE-PLUGIN-ONEPASSWORD-1FAKE?[31m`
+      line and exactly one `AGE-PLUGIN-ONEPASSWORD-1…` line.
+    - `recipients` must print the item on one line, with no `^[` and no change of terminal color.
+
+12. Delete the test files and, if you created them, the test items:
     `op item delete age-test --vault <vault>` and
     `op item delete "age-test/slash" --vault <vault>` and
     `op item delete --vault <vault> -- -backup` and
-    `op item delete age-pq-test --vault <vault>`.
+    `op item delete age-pq-test --vault <vault>` and
+    `op item delete --vault <vault> "$id"` (the `age-test-ctrl` item).
