@@ -29,6 +29,31 @@ You can expect a first response within a week. Fixes are released as a new
 patch version and credited in the advisory, unless you prefer to stay
 anonymous.
 
+## Trust Boundary
+
+The plugin trusts everything that runs with your user account. In particular:
+
+- **The `op` binary.** Every secret the plugin reads comes from the program it starts as
+  `op`. That program is chosen by `AGE_PLUGIN_ONEPASSWORD_OP` or the `op` config key; by
+  default it is the bare command `op`, found through `PATH`.
+- **The environment.** Environment variables override the config file, and age passes its
+  own environment to the plugin.
+- **The config file** at `$XDG_CONFIG_HOME/age-plugin-onepassword/config.yaml`. Its file
+  permissions are not checked.
+
+Anyone who can change one of these, for example by writing to your shell profile, a
+directory early in `PATH`, or the config file, can run their own program as `op` and
+capture your private keys. The plugin cannot defend against that: the same access would
+also let them replace `age` or `op` directly.
+
+To reduce the risk:
+
+- Set `op` to an absolute path, such as `/usr/local/bin/op` or `/opt/homebrew/bin/op`, so a
+  directory added to `PATH` cannot shadow it.
+- Keep the config file and its directory writable only by you.
+
+Problems that need one of these to be already compromised are out of scope.
+
 ## Scope
 
 In scope are problems in age-plugin-onepassword itself, for example:
