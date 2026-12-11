@@ -143,6 +143,7 @@ func (a *app) runRoot(cmd *cobra.Command, _ []string) error {
 	defer closeLog()
 	logger.Debug("age plugin session", "state_machine", a.agePlugin, "version", appmeta.Version)
 	dec := identity.NewDecoder(cmd.Context(), a.opts.NewClient(cfg, logger), logger)
+	defer dec.Close()
 	if err := runPlugin(a.agePlugin, dec.Decode, a.opts); err != nil {
 		if code, ok := errors.AsType[exitCodeError](err); ok {
 			logger.Error("age plugin exited", "code", int(code))

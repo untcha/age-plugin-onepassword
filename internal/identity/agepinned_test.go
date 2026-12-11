@@ -2,7 +2,9 @@ package identity_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -145,5 +147,31 @@ func TestAgePinnedItemMissing(t *testing.T) {
 	}
 	if want := []string{"secret v1/pq"}; !slices.Equal(c.Calls(), want) {
 		t.Fatalf("calls = %v, want %v", c.Calls(), want)
+	}
+}
+
+// recordingClient keeps the secrets it hands out, to check they are zeroed.
+type recordingClient struct {
+	*fake.Client
+	secrets [][]byte
+}
+
+func (c *recordingClient) AgeSecretKey(ctx context.Context, vaultID, itemID string) ([]byte, error) {
+	s, err := c.Client.AgeSecretKey(ctx, vaultID, itemID)
+	c.secrets = append(c.secrets, s)
+	return s, err
+}
+
+func TestAgePinnedZeroesSecret(t *testing.T) {
+	id := testutil.AgePQ(t)
+	c := &recordingClient{Client: &fake.Client{AgeKeys: []fake.AgeKey{ageKey(id, "v1", "pq")}}}
+	d := identity.NewDecoder(t.Context(), c, log.New(io.Discard))
+	stanzas := testutil.Wrap(t, testutil.FileKey(), id.Recipient())
+	if _, err := agePinnedIdentity(t, d, id.Recipient().String(), "v1", "pq").Unwrap(stanzas); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.secrets) != 1 || len(c.secrets[0]) == 0 ||
+		bytes.ContainsFunc(c.secrets[0], func(r rune) bool { return r != 0 }) {
+		t.Fatalf("secret not zeroed after unwrap: %d reads", len(c.secrets))
 	}
 }
