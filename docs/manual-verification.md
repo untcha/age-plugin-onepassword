@@ -15,7 +15,7 @@ all passed:
 | `op item create` with that title, then `op item get` and `op item list` | stored and returned unchanged (`\n`, `\u001b` in JSON) |
 | Step 11 `identity` | one `# Item: Private/age-test-ctrl?AGE-PLUGIN-ONEPASSWORD-1FAKE?[31m` line, one identity line |
 | Step 11 `recipients` | the item on one line, `?` in place of control characters, no ESC byte |
-| Step 12 `op read` failures on an existing item | stderr names the reference, IDs and labels; never the field value |
+| Step 12 `op read` failures on an existing item | `grep -c CANARY` = 0; stderr names the reference, IDs and labels only |
 | Step 12 missing item, missing vault, `item get` missing item | same; no field value in stderr |
 
 ## Earlier run, 2026-12-03
