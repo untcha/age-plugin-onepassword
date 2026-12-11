@@ -48,7 +48,8 @@ Flow of a decrypt:
 2. `tag.go` matches age's 4-byte SSH stanza tag (SHA-256 prefix of the public key)
    against the SHA-256 fingerprints 1Password lists as metadata.
 3. Only the matching item's private key is fetched, then unwrapped via `agessh`.
-   Private keys are cached in memory per process; never logged or written to disk.
+   Private keys are cached in memory per process and zeroed by `Decoder.Close` when the
+   plugin session ends; never logged or written to disk.
    Each identity makes zero 1Password calls for files without a stanza it can use
    (SSH stanzas for SSH identities, `mlkem768x25519` for pinned age identities).
 

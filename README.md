@@ -214,7 +214,8 @@ for the [post-quantum item](#post-quantum-age-keys).
 
 - SSH private keys are read only after a tag match, kept in memory for one process, never
   logged or written to disk. Post-quantum secrets are read only for files with a
-  post-quantum stanza, never logged or written to disk.
+  post-quantum stanza, never logged or written to disk. Both are overwritten with zeros
+  once decryption is done; Go cannot guarantee that no other copy stays in memory.
 - Identity files hold no secrets; pinned identities hold vault ID, item ID and the public key
   (SSH) or the SHA-256 of the recipient (post-quantum).
 - The stanza tag reveals which SSH key a file is for to anyone who has that public key
