@@ -309,6 +309,38 @@ func TestOpErrorIncludesStderr(t *testing.T) {
 	}
 }
 
+// TestOpLongStderr covers #23: errors carry at most a capped part of op's
+// stderr, while not-found detection and hints still see all of it.
+func TestOpLongStderr(t *testing.T) {
+	filler := strings.Repeat("x", 2000)
+	tests := []struct {
+		name, stderr string
+		check        func(error) bool
+	}{
+		{"hint", filler + " account is not signed in", func(err error) bool {
+			return strings.Contains(err.Error(), "hint: ") && strings.Contains(err.Error(), "op signin")
+		}},
+		{"not found", filler + ` "vx" isn't a vault in this account`, func(err error) bool {
+			return errors.Is(err, onepassword.ErrNotFound)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, _, _ := twoVaults(t)
+			setup(t, dir)
+			t.Setenv("FAKEOP_FAIL", tt.stderr)
+			_, err := newClient(onepassword.OpOptions{}).AgeSecretKey(t.Context(), "vx", "i1")
+			if err == nil || !tt.check(err) {
+				t.Fatalf("err = %.200q…, want it detected from the full stderr", err)
+			}
+			if len(err.Error()) > 1000 || strings.Contains(err.Error(), "isn't a vault") ||
+				!strings.Contains(err.Error(), "…") {
+				t.Fatalf("err length = %d, want stderr capped with …", len(err.Error()))
+			}
+		})
+	}
+}
+
 func TestOpTimeout(t *testing.T) {
 	dir, _, _ := twoVaults(t)
 	setup(t, dir)

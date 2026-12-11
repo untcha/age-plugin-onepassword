@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/log"
 )
@@ -185,6 +186,7 @@ func (c *OpClient) run(ctx context.Context, name string, args ...string) ([]byte
 		return stdout.Bytes(), nil
 	}
 	msg := strings.TrimSpace(stderr.String())
+	shown := capStderr(msg) // match on msg, show only shown
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded) && c.opts.Timeout > 0:
 		return nil, fmt.Errorf("op %s: %w (hint: no answer within %s; approve any open 1Password "+
@@ -192,12 +194,29 @@ func (c *OpClient) run(ctx context.Context, name string, args ...string) ([]byte
 	case ctx.Err() != nil:
 		return nil, fmt.Errorf("op %s: %w", name, ctx.Err())
 	case isNotFound(msg):
-		return nil, fmt.Errorf("op %s: %w: %s", name, ErrNotFound, msg)
+		return nil, fmt.Errorf("op %s: %w: %s", name, ErrNotFound, shown)
 	case hintFor(msg) != "":
-		return nil, fmt.Errorf("op %s: %w: %s (hint: %s)", name, err, msg, hintFor(msg))
+		return nil, fmt.Errorf("op %s: %w: %s (hint: %s)", name, err, shown, hintFor(msg))
 	default:
-		return nil, fmt.Errorf("op %s: %w: %s", name, err, msg)
+		return nil, fmt.Errorf("op %s: %w: %s", name, err, shown)
 	}
+}
+
+// maxStderr caps how much of op's stderr goes into an error. Errors reach the
+// terminal, age and the log file; op's messages are far shorter than this.
+const maxStderr = 512
+
+// capStderr shortens s to at most maxStderr bytes, cutting at a rune
+// boundary and marking the cut with "…".
+func capStderr(s string) string {
+	if len(s) <= maxStderr {
+		return s
+	}
+	cut := maxStderr
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 func secretRef(vaultID, itemID, field string) (string, error) {
