@@ -1,6 +1,6 @@
 module github.com/untcha/age-plugin-onepassword
 
-go 1.27.3
+go 1.27.5
 
 tool filippo.io/age/cmd/age
 
