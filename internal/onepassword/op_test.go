@@ -287,6 +287,17 @@ func TestOpRejectsInvalidIDsWithoutExec(t *testing.T) {
 	}
 }
 
+// A vault the user cannot reach must count as not found, so age tries the next pin.
+func TestOpMissingVaultIsNotFound(t *testing.T) {
+	dir, _, _ := twoVaults(t)
+	setup(t, dir)
+	t.Setenv("FAKEOP_FAIL", `could not read secret 'op://vx/i1/password': "vx" isn't a vault in this account`)
+	_, err := newClient(onepassword.OpOptions{}).AgeSecretKey(t.Context(), "vx", "i1")
+	if !errors.Is(err, onepassword.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
 func TestOpErrorIncludesStderr(t *testing.T) {
 	dir, _, _ := twoVaults(t)
 	setup(t, dir)

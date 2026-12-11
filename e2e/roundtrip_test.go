@@ -122,6 +122,117 @@ func TestIntegrationRoundTrip(t *testing.T) {
 		}
 	})
 
+	// Two pins from different vaults, vault A first; the file is encrypted to both keys.
+	sshA, sshB := testutil.Ed25519(t), testutil.Ed25519(t)
+	pqA, pqB := testutil.AgePQ(t), testutil.AgePQ(t)
+	const (
+		readPQA, readPQB   = "read op://va/pqa/password", "read op://vb/pqb/password"
+		readSSHA, readSSHB = "read op://va/ssha/private key?ssh-format=openssh",
+			"read op://vb/sshb/private key?ssh-format=openssh"
+		listSSH = "item list --categories SSH Key --format json"
+	)
+	for _, tc := range []struct {
+		name        string
+		a, b        testutil.OpItem
+		encrypt     []string // age recipient flags
+		readA       string
+		fallThrough []string // op calls when the vault A item is missing
+	}{
+		{
+			name:        "pq",
+			a:           testutil.OpItem{Age: pqA, VaultID: "va", VaultName: "VaultA", ItemID: "pqa", Title: "pqa"},
+			b:           testutil.OpItem{Age: pqB, VaultID: "vb", VaultName: "VaultB", ItemID: "pqb", Title: "pqb"},
+			encrypt:     []string{"-r", pqA.Recipient().String(), "-r", pqB.Recipient().String()},
+			readA:       readPQA,
+			fallThrough: []string{readPQA, readPQB},
+		},
+		{
+			name:    "ssh",
+			a:       testutil.OpItem{Key: sshA, VaultID: "va", VaultName: "VaultA", ItemID: "ssha", Title: "ssha"},
+			b:       testutil.OpItem{Key: sshB, VaultID: "vb", VaultName: "VaultB", ItemID: "sshb", Title: "sshb"},
+			encrypt: []string{"-r", sshA.AuthorizedKey, "-r", sshB.AuthorizedKey},
+			readA:   readSSHA,
+			// A missing SSH pin first searches by fingerprint, then gives up.
+			fallThrough: []string{readSSHA, listSSH, readSSHB},
+		},
+	} {
+		t.Run("two "+tc.name+" pins in different vaults", func(t *testing.T) {
+			both := slices.Concat(env, []string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, tc.a, tc.b)})
+			onlyB := slices.Concat(env, []string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, tc.b)})
+
+			idFile := filepath.Join(t.TempDir(), "two.id")
+			mustRun(t, both, "", plugin, "identity",
+				"--key", "op://VaultA/"+tc.a.Title, "--key", "op://VaultB/"+tc.b.Title, "-o", idFile)
+			ct := mustRun(t, both, plaintext, age, tc.encrypt...)
+
+			t.Run("first pin decrypts", func(t *testing.T) {
+				resetLog(t, logPath)
+				if got := mustRun(t, both, ct, age, "-d", "-i", idFile); got != plaintext {
+					t.Fatalf("plaintext = %q", got)
+				}
+				if got := readLog(t, logPath); !slices.Equal(got, []string{tc.readA}) {
+					t.Fatalf("op calls = %q, want only %q", got, tc.readA)
+				}
+			})
+
+			t.Run("missing first item falls through to second pin", func(t *testing.T) {
+				resetLog(t, logPath)
+				if got := mustRun(t, onlyB, ct, age, "-d", "-i", idFile); got != plaintext {
+					t.Fatalf("plaintext = %q", got)
+				}
+				if got := readLog(t, logPath); !slices.Equal(got, tc.fallThrough) {
+					t.Fatalf("op calls = %q, want %q", got, tc.fallThrough)
+				}
+			})
+
+			t.Run("other op error stops decryption", func(t *testing.T) {
+				resetLog(t, logPath)
+				cmd := exec.Command(age, "-d", "-i", idFile) //nolint:gosec // G204: test binary.
+				cmd.Env = slices.Concat(both, []string{"FAKEOP_FAIL=You are not currently signed in."})
+				cmd.Stdin = strings.NewReader(ct)
+				if err := cmd.Run(); err == nil {
+					t.Fatal("decrypt succeeded, want failure")
+				}
+				if got := readLog(t, logPath); !slices.Equal(got, []string{tc.readA}) {
+					t.Fatalf("op calls = %q, want only %q (no fall-through on a hard error)", got, tc.readA)
+				}
+			})
+		})
+	}
+
+	t.Run("ssh and pq pins in different vaults", func(t *testing.T) {
+		sshItem := testutil.OpItem{Key: sshA, VaultID: "va", VaultName: "VaultA", ItemID: "ssha", Title: "ssha"}
+		pqItem := testutil.OpItem{Age: pqB, VaultID: "vb", VaultName: "VaultB", ItemID: "pqb", Title: "pqb"}
+		both := slices.Concat(env, []string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, sshItem, pqItem)})
+		onlyB := slices.Concat(env, []string{"FAKEOP_DIR=" + testutil.WriteFakeOpDir(t, pqItem)})
+
+		idFile := filepath.Join(t.TempDir(), "mixed.id")
+		mustRun(t, both, "", plugin, "identity", "--key", "op://VaultA/ssha", "--key", "op://VaultB/pqb", "-o", idFile)
+		sshCT := mustRun(t, both, plaintext, age, "-r", sshA.AuthorizedKey)
+		pqCT := mustRun(t, both, plaintext, age, "-r", pqB.Recipient().String())
+
+		for _, c := range []struct {
+			name, ct string
+			env      []string
+			want     []string
+		}{
+			{"ssh file reads only the ssh pin", sshCT, both, []string{readSSHA}},
+			{"pq file reads only the pq pin", pqCT, both, []string{readPQB}},
+			// An SSH pin never touches its vault for a file without SSH stanzas.
+			{"pq file without the ssh vault", pqCT, onlyB, []string{readPQB}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				resetLog(t, logPath)
+				if got := mustRun(t, c.env, c.ct, age, "-d", "-i", idFile); got != plaintext {
+					t.Fatalf("plaintext = %q", got)
+				}
+				if got := readLog(t, logPath); !slices.Equal(got, c.want) {
+					t.Fatalf("op calls = %q, want %q", got, c.want)
+				}
+			})
+		}
+	})
+
 	t.Run("plugin-mode setup error surfaces through age", func(t *testing.T) {
 		// F1: a config error must reach age's own stderr without AGEDEBUG=plugin,
 		// via the identity-v1 protocol, not just the plugin's own stderr (which

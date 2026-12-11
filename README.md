@@ -63,6 +63,13 @@ overwrites an existing file. Several pins can share one file (e.g. laptop + back
 age-plugin-onepassword identity --key "op://Private/laptop-pq" --key "op://Private/backup-pq" -o ~/.config/age/op.id
 ```
 
+Pins can come from different vaults. Each pin stores its vault ID, so it is read from its own
+vault, whatever the `vault` setting (see [Configuration](#configuration)) says:
+
+```sh
+age-plugin-onepassword identity --key "op://VaultA/laptop-pq" --key "op://VaultB/backup-pq" -o ~/.config/age/op.id
+```
+
 ### SSH keys (existing files)
 
 SSH keys still decrypt, so files encrypted before the switch keep working. Don't encrypt new
@@ -81,6 +88,16 @@ age-plugin-onepassword identity --key "op://Private/chezmoi-age" -o ~/.config/ag
 
 A pinned SSH identity survives the item being moved or recreated (it falls back to a
 fingerprint search and logs a warning to regenerate it).
+
+Pinned vs default identity:
+
+| | Default (`-j onepassword` or `identity` without `--key`) | Pinned (`identity --key …`) |
+|---|---|---|
+| Key types | SSH only | SSH and post-quantum |
+| 1Password calls per file | list SSH keys + read the matching private key | read 1 key per pin tried |
+| `vault` setting | limits the search | ignored, except the SSH fallback search |
+| Item moved or recreated | found again by the search | SSH: fingerprint search; post-quantum: fails, regenerate |
+| Identity file | none, or the same file on every machine | one file per set of pinned items |
 
 ## Post-quantum age keys
 
@@ -152,7 +169,7 @@ age starts the plugin without user flags, so settings come from env vars or
 
 | Key | Env | Default | Purpose |
 |---|---|---|---|
-| `vault` | `AGE_PLUGIN_ONEPASSWORD_VAULT` | all vaults | only search this vault |
+| `vault` | `AGE_PLUGIN_ONEPASSWORD_VAULT` | all vaults | only search this vault; pinned identities skip it, except the SSH fallback search |
 | `account` | `AGE_PLUGIN_ONEPASSWORD_ACCOUNT` | op default | `op --account` |
 | `op` | `AGE_PLUGIN_ONEPASSWORD_OP` | `op` | path to the op binary |
 | `timeout` | `AGE_PLUGIN_ONEPASSWORD_TIMEOUT` | `2m` | per op call |
