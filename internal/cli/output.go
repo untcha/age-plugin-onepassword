@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"unicode"
 )
 
 // writeOutput writes text to stdout, or to a new file (never overwritten) with mode 0600.
@@ -27,4 +29,16 @@ func writeOutput(path string, stdout io.Writer, text string) error {
 		return fmt.Errorf("close %s: %w", path, err)
 	}
 	return nil
+}
+
+// safeName replaces control characters in a 1Password vault or item name with
+// "?". 1Password allows them in titles; unfiltered, a newline could inject a
+// line into an identity file and an escape sequence could drive the terminal.
+func safeName(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, s)
 }

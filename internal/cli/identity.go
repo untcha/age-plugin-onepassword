@@ -111,7 +111,13 @@ func pinnedBlock(ctx context.Context, client onepassword.Client, ref string) (bl
 	if err != nil {
 		return "", "", err
 	}
-	block = fmt.Sprintf("# Item: %s/%s\n# Recipient: %s\n%s\n", it.VaultName, it.Title, authorizedKey(pub), enc)
+	block = fmt.Sprintf(
+		"# Item: %s/%s\n# Recipient: %s\n%s\n",
+		safeName(it.VaultName),
+		safeName(it.Title),
+		authorizedKey(pub),
+		enc,
+	)
 	return block, it.VaultID + "/" + it.ID, nil
 }
 
@@ -134,7 +140,13 @@ func agePinnedBlock(ctx context.Context, client onepassword.Client, ref string, 
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("# Item: %s/%s\n# Recipient: %s\n%s\n", it.VaultName, it.Title, canonical, enc), nil
+	return fmt.Sprintf(
+		"# Item: %s/%s\n# Recipient: %s\n%s\n",
+		safeName(it.VaultName),
+		safeName(it.Title),
+		canonical,
+		enc,
+	), nil
 }
 
 func defaultIdentityText() string {
