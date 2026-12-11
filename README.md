@@ -220,6 +220,8 @@ for the [post-quantum item](#post-quantum-age-keys).
   (SSH) or the SHA-256 of the recipient (post-quantum).
 - The stanza tag reveals which SSH key a file is for to anyone who has that public key
   (standard age behaviour).
+- The plugin trusts the `op` binary, its environment and its config file. Set `op` to an
+  absolute path; see the [trust boundary](SECURITY.md#trust-boundary).
 
 ## Development
 
