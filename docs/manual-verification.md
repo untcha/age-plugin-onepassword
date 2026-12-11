@@ -6,7 +6,8 @@ CLI. Re-run it after significant `op` upgrades or changes to `internal/onepasswo
 ## Last run
 
 2026-12-11, `op` 2.43.0, macOS, branch `fix/sanitize-item-names` — control characters in titles
-(issue #21): a throwaway Password item, then step 11; all passed:
+(issue #21) and `op` error output (issue #23, step 12): a throwaway Password item, then step 11;
+all passed:
 
 | Check | Result |
 |---|---|
@@ -14,6 +15,8 @@ CLI. Re-run it after significant `op` upgrades or changes to `internal/onepasswo
 | `op item create` with that title, then `op item get` and `op item list` | stored and returned unchanged (`\n`, `\u001b` in JSON) |
 | Step 11 `identity` | one `# Item: Private/age-test-ctrl?AGE-PLUGIN-ONEPASSWORD-1FAKE?[31m` line, one identity line |
 | Step 11 `recipients` | the item on one line, `?` in place of control characters, no ESC byte |
+| Step 12 `op read` failures on an existing item | stderr names the reference, IDs and labels; never the field value |
+| Step 12 missing item, missing vault, `item get` missing item | same; no field value in stderr |
 
 ## Earlier run, 2026-12-03
 
@@ -242,7 +245,25 @@ Use a vault that holds only a test SSH key, and point the plugin at it with
       line and exactly one `AGE-PLUGIN-ONEPASSWORD-1…` line.
     - `recipients` must print the item on one line, with no `^[` and no change of terminal color.
 
-12. Delete the test files and, if you created them, the test items:
+12. Check that `op` errors never quote a field value (#23). The plugin puts `op`'s stderr, capped
+    at 512 bytes, into its errors, which reach the terminal, age and the log file. Use a
+    throwaway Password item with a known fake value:
+
+    ```sh
+    id=$(op item create --category password --vault <vault> --title age-test-stderr \
+      'password=CANARY-NOT-A-SECRET' --format json | jq -r .id)
+    for f in 'password?ssh-format=openssh' nosuchfield 'password?attribute=otp'; do
+      op read "op://<vault>/$id/$f" 2>&1 >/dev/null
+    done | grep -c CANARY
+    op read "op://<vault>/aaaaaaaaaaaaaaaaaaaaaaaaaa/password" 2>&1 >/dev/null
+    op item delete --vault <vault> "$id"
+    ```
+
+    Expect `0` from `grep -c`, and error lines that name only the reference, IDs and labels.
+    `op` refuses to create an SSH item with a malformed private key, so that case can't be
+    checked.
+
+13. Delete the test files and, if you created them, the test items:
     `op item delete age-test --vault <vault>` and
     `op item delete "age-test/slash" --vault <vault>` and
     `op item delete --vault <vault> -- -backup` and
