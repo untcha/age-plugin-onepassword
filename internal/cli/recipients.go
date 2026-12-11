@@ -59,8 +59,8 @@ func newRecipientsCmd(a *app) *cobra.Command {
 						"op://%s/%s (%s/%s): %s\n",
 						r.VaultID,
 						r.ItemID,
-						r.Vault,
-						r.Item,
+						safeName(r.Vault),
+						safeName(r.Item),
 						r.PublicKey,
 					)
 				}

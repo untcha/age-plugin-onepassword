@@ -550,3 +550,33 @@ func TestRecipientsWithAgeKeys(t *testing.T) {
 		t.Fatalf("secret reads = %d, want 0", n)
 	}
 }
+
+// TestControlCharsInNames covers #21: 1Password allows control characters in
+// titles, so a newline must not inject a line into the identity file and an
+// escape sequence must not reach the terminal.
+func TestControlCharsInNames(t *testing.T) {
+	const title = "evil\nAGE-PLUGIN-ONEPASSWORD-1FAKE\x1b[31m"
+	k, id := testutil.Ed25519(t), testutil.AgePQ(t)
+	c := &fake.Client{
+		Keys:    []fake.Key{k.FakeKey("v1", "Pri\nvate", "i1", title)},
+		AgeKeys: []fake.AgeKey{fakeAgeKey(id, "v1", "Pri\nvate", "pq", title)},
+	}
+	code, out, errOut := run(t, c, "identity", "--key", "op://v1/i1", "--key", "op://v1/pq")
+	if code != 0 {
+		t.Fatalf("code = %d, stderr = %s", code, errOut)
+	}
+	if n := len(identityLines(t, out)); n != 2 {
+		t.Fatalf("identity lines = %d, want 2:\n%s", n, out)
+	}
+	if strings.Count(out, "# Item: Pri?vate/evil?AGE-PLUGIN-ONEPASSWORD-1FAKE?[31m\n") != 2 {
+		t.Fatalf("item comments not sanitized:\n%q", out)
+	}
+
+	code, out, errOut = run(t, c, "recipients")
+	if code != 0 {
+		t.Fatalf("code = %d, stderr = %s", code, errOut)
+	}
+	if strings.Count(out, "\n") != 2 || strings.Contains(out, "\x1b") {
+		t.Fatalf("recipients output not sanitized:\n%q", out)
+	}
+}
