@@ -25,6 +25,7 @@ func (i *agePinnedIdentity) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
 	}
 	item := i.pin.VaultID + "/" + i.pin.ItemID
 	secret, err := i.d.client.AgeSecretKey(i.d.ctx, i.pin.VaultID, i.pin.ItemID)
+	defer clear(secret) // best effort, see Decoder.Close
 	switch {
 	case errors.Is(err, onepassword.ErrNotFound):
 		i.d.logger.Warn("pinned 1Password age key not found; regenerate the identity",

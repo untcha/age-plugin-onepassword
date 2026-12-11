@@ -2,6 +2,7 @@
 package fake
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -100,7 +101,7 @@ func (c *Client) PrivateKey(_ context.Context, vaultID, itemID string) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	return k.PrivateKey, nil
+	return bytes.Clone(k.PrivateKey), nil // a fresh buffer like op's, so callers may zero it
 }
 
 func (c *Client) AgeRecipient(_ context.Context, vaultID, itemID string) ([]byte, error) {
@@ -118,7 +119,7 @@ func (c *Client) AgeSecretKey(_ context.Context, vaultID, itemID string) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	return k.Secret, nil
+	return bytes.Clone(k.Secret), nil // a fresh buffer like op's, so callers may zero it
 }
 
 // Calls returns the recorded calls in order.

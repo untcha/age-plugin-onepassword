@@ -44,6 +44,15 @@ func (d *Decoder) Decode(data []byte) (age.Identity, error) {
 	}
 }
 
+// Close zeroes and drops the cached private keys. Best effort: the parsed
+// keys and op's output buffers may still hold copies until garbage collected.
+func (d *Decoder) Close() {
+	for _, key := range d.cache {
+		clear(key)
+	}
+	clear(d.cache)
+}
+
 // privateKey returns the item's private key, fetching it at most once.
 func (d *Decoder) privateKey(vaultID, itemID string) ([]byte, error) {
 	k := vaultID + "/" + itemID
